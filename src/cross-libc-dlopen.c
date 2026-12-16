@@ -1614,10 +1614,11 @@ VISIBLE void cross_libc_dlopen_init_now(void) {
 #endif
 
 // The conventional libdirs of the hosts this runs on. Two callers want them
-// and neither may become a library search: the VA section below probes each as
-// <dir>/dri, and cld_host_soname() probes each for the one file a refused bare
-// SONAME named. Debian and Ubuntu keep their VA drivers under the triplet
-// directory, Alpine in /usr/lib/dri, Fedora in /usr/lib64/dri. NixOS is
+// and neither may become a library search: the VA section below probes each for
+// its dri directories, and cld_host_soname() probes each for the one file a
+// refused bare SONAME named. Debian and Ubuntu keep their VA drivers under the
+// triplet directory, Alpine in /usr/lib/dri, Fedora in /usr/lib64/dri-nonfree,
+// /usr/lib64/dri-freeworld and /usr/lib64/dri. NixOS is
 // neither FHS nor ld.so.conf: hardware.graphics publishes the host's
 // userspace under /run/opengl-driver/lib, the directory sharun appends for the
 // bundled runtime. A missed access() costs nothing.
@@ -1651,9 +1652,18 @@ static int cld_va_libva_loaded(void) {
 	return found;
 }
 
+struct cld_va_seen {
+	dev_t dev;
+	ino_t ino;
+};
+
+#define CLD_VA_SEEN_MAX 64
+
 struct cld_va_list {
 	char buf[4096];
 	size_t used;
+	struct cld_va_seen seen[CLD_VA_SEEN_MAX];
+	size_t nseen;
 };
 
 static int cld_va_has(const struct cld_va_list *l, const char *dir) {
@@ -1669,22 +1679,59 @@ static int cld_va_has(const struct cld_va_list *l, const char *dir) {
 	return 0;
 }
 
+// Fedora's RPM Fusion packages install their drivers in sibling directories
+// beside the base one, and Fedora's own libva searches them first:
+// <libdir>/dri-nonfree:<libdir>/dri-freeworld:<libdir>/dri. Probe all three in
+// that order for every libdir, keeping each existing directory in the list.
+static const char *const cld_va_dri_dirs[] = {
+	"dri-nonfree", "dri-freeworld", "dri", NULL
+};
+
 static void cld_va_add(struct cld_va_list *l, const char *dir) {
-	char path[PATH_MAX];
-	int n = snprintf(path, sizeof(path), "%s/dri", dir);
-	if (n < 0 || n >= (int)sizeof(path))
-		return;
-	if (access(path, X_OK) != 0)
-		return;
-	if (cld_va_has(l, path))
-		return;
-	int w = snprintf(l->buf + l->used, sizeof(l->buf) - l->used,
-	                 "%s%s", l->used ? ":" : "", path);
-	if (w < 0 || (size_t)w >= sizeof(l->buf) - l->used) {
-		DEBUG_PRINT("LIBVA_DRIVERS_PATH is full; %s omitted\n", path);
-		return;
+	for (size_t i = 0; cld_va_dri_dirs[i]; i++) {
+		char path[PATH_MAX];
+		int n = snprintf(path, sizeof(path), "%s/%s", dir,
+		                 cld_va_dri_dirs[i]);
+		if (n < 0 || n >= (int)sizeof(path))
+			continue;
+		if (access(path, X_OK) != 0)
+			continue;
+		if (cld_va_has(l, path))
+			continue;
+
+		// usrmerged hosts expose the same directory under both /usr/lib64
+		// and /lib64; compare device and inode so only one triple is added.
+		struct stat st;
+		int have_st = stat(path, &st) == 0;
+		if (have_st) {
+			int dup = 0;
+			for (size_t j = 0; j < l->nseen; j++) {
+				if (l->seen[j].dev == st.st_dev &&
+				    l->seen[j].ino == st.st_ino) {
+					dup = 1;
+					break;
+				}
+			}
+			if (dup)
+				continue;
+		}
+
+		size_t avail = sizeof(l->buf) - l->used;
+		int w = snprintf(l->buf + l->used, avail, "%s%s",
+		                 l->used ? ":" : "", path);
+		if (w < 0 || (size_t)w >= avail) {
+			// Remove the partial fragment snprintf left at the end.
+			l->buf[l->used] = '\0';
+			DEBUG_PRINT("LIBVA_DRIVERS_PATH is full; %s omitted\n", path);
+			continue;
+		}
+		l->used += (size_t)w;
+		if (have_st && l->nseen < CLD_VA_SEEN_MAX) {
+			l->seen[l->nseen].dev = st.st_dev;
+			l->seen[l->nseen].ino = st.st_ino;
+			l->nseen++;
+		}
 	}
-	l->used += (size_t)w;
 }
 
 // The process's own search list, in the order the loader walks it. A relative
@@ -1745,7 +1792,7 @@ static void cld_va_setup(void) {
 	}
 	cld_va_done = 1;
 
-	struct cld_va_list l = { { 0 }, 0 };
+	struct cld_va_list l = { { 0 }, 0, { { 0 } }, 0 };
 
 	// The value already set, the user's or the launcher's, keeps its
 	// place at the front of libva's walk.
@@ -1761,7 +1808,8 @@ static void cld_va_setup(void) {
 
 	// The process's own search list first: a launcher that already
 	// assembled the host library path (sharun) has written the host's
-	// answers there, and <libdir>/dri is where those answers keep VA.
+	// answers there, and the <libdir> dri directories are where those
+	// answers keep VA.
 	cld_each_library_path_dir(cld_va_add_dir, &l);
 
 	for (size_t i = 0; cld_host_libdirs[i]; i++)

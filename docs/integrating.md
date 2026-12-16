@@ -134,16 +134,19 @@ libva being run. That default names the layout of the distro that built the
 library, so a bundled libva looks for the runtime host's drivers in the wrong
 place and no `--library-path` can fix it.
 
-When `libva.so.2` is in the process, the preload assembles the answer: every
-host `<libdir>/dri` directory it finds is appended to `LIBVA_DRIVERS_PATH`,
-behind anything already set. NixOS is one of those `<libdir>`s, and its VA
-drivers live under `/run/opengl-driver/lib/dri`. A process that never loads
-libva is not touched.
+When `libva.so.2` is in the process, the preload assembles the answer: in
+every host `<libdir>` it finds, each existing `<libdir>/dri-nonfree`,
+`<libdir>/dri-freeworld` and `<libdir>/dri` directory is appended to
+`LIBVA_DRIVERS_PATH` in that order, behind anything already set. The first two
+are where Fedora's RPM Fusion packages install their drivers, and Fedora's own
+libva searches them before the base `dri` directory. NixOS is one of those
+`<libdir>`s, and its VA drivers live under `/run/opengl-driver/lib/dri`. A
+process that never loads libva is not touched.
 The bundle's own `lib/dri` is never added. A bundle that ships VA drivers
 manages the variable itself, and its entries stay ahead of anything appended
 here.
 
-Measured with a stand-in driver by E95 through E100 in
+Measured with a stand-in driver by E95 through E100 and E107 through E109 in
 [`experiments/30-run-tests.sh`](../experiments/30-run-tests.sh), on the glibc
 2.31 floor. A real `iHD_drv_video.so` carried from musl Alpine into the
 bundled glibc process is measured with mpv in REPORT 9.19. A real

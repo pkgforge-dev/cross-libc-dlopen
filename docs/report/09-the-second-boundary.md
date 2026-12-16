@@ -362,7 +362,7 @@ Totals with this section in: **40/40 on the musl host** with five named skips,
 and ubuntu:16.04 with nineteen named skips, **7/7** on the gtk4 stage, and
 **53/53** in the container suite on x86-64, and **50/50** on aarch64 with the
 three skips named in section 8, at the measurement this section records; the
-totals for the tree as it ships are **89/89** and **85/85** in section 8.
+totals for the tree as it ships are **92/92** and **88/88** in section 8.
 
 ### 9.8 What the shim does not do, stated as a number
 
@@ -1550,10 +1550,11 @@ NixOS host, and each failed differently:
 
 sharun appends the same directories for the bundled runtime, so the repair is
 the same three additions here. `/run/opengl-driver/lib` joins
-`cld_va_libdirs` and is probed as `<dir>/dri`, the two directories are appended
-to the library path after the `/etc/ld.so.conf` entries, and both join the
-shim's fixed host list. Every entry is access-guarded, so a host without them
-pays one failed probe each and nothing else.
+`cld_host_libdirs` and is probed for `dri-nonfree`, `dri-freeworld` and `dri`,
+the two directories are appended to the library path after the
+`/etc/ld.so.conf` entries, and both join the shim's fixed host list. Every
+entry is access-guarded, so a host without them pays a failed probe for each
+of the three names in each libdir and nothing else.
 
 E104, E105 and E106 are the cases, one per list, and the container suite runs
 all three on both architectures and reports MATCH for each, with
@@ -1569,6 +1570,28 @@ libva answers `DRIVER=NIX` from a driver that exists only in the substituted
 directory. The same runs against the unmodified source report the directories
 absent, no target, and no driver, which is what makes each of the three an A/B
 rather than a check that a string appeared.
+
+### 9.23 Fedora's RPM Fusion VA directories come before the base one
+
+Issue #69 reported Intel VA-API failing on Fedora with a bundled libva: RPM
+Fusion installs the driver at `/usr/lib64/dri-nonfree/iHD_drv_video.so`, while
+`cld_va_add()` appended only `<libdir>/dri` to `LIBVA_DRIVERS_PATH`, so the
+driver was never probed. Fedora's own libva searches
+`/usr/lib64/dri-nonfree:/usr/lib64/dri-freeworld:/usr/lib64/dri`.
+
+`cld_va_add()` now probes `dri-nonfree`, `dri-freeworld` and `dri` in that
+order inside every host libdir, keeping any existing value ahead of the
+assembled list. Directories that exist are appended and missing ones skipped;
+a directory Fedora's package leaves empty still exists and is appended, which
+matches Fedora's own list. Entries are deduplicated by device and inode, so
+usrmerged aliases such as `/usr/lib64` and `/lib64` add one triple rather than
+two. E107, E108 and E109 in `experiments/30-run-tests.sh` measure it with the
+stand-in driver: when all three directories are present `dri-nonfree` is
+selected and they are listed in that order; with `dri-nonfree` absent,
+`dri-freeworld` is selected ahead of `dri`; and a libdir with only `dri` still
+selects it with no missing directory appended. E107 also puts a symlink alias
+on `LD_LIBRARY_PATH` and requires no duplicate entry. The first two fail
+against the old source, which appended only `dri`.
 
 ---
 
