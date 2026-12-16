@@ -25,18 +25,18 @@ wrong.
 
 ### Tier 1, the evidence table
 
-`sh scripts/run-evidence.sh` reports **89/89 predictions held on x86-64** and
-**85/85 on aarch64**. The x86-64 total was measured at the change that added
-E104, E105 and E106, the cases for the NixOS host directories, E111 through
-E114b, the set that keeps `libcrypt.so.1` on the bundle-only list and off the
-host one, E115, E115a and E115b, the set that keeps the forwarders from
-allocating on their first call, and E116 through E116k, the bare-SONAME case,
-its control, the three branches its lookup walks, the five shapes in which a
-bundle copy must win, the musl object whose missing file is its own libc edge,
-the transitive shape #67 reported, the missing dependency only the musl edge
-may unlock, and the relative path that is not a bare name. The aarch64 runner
-runs the same table, so its total is the x86-64 total minus the four skips
-below.
+`sh scripts/run-evidence.sh` reports **92/92 predictions held on x86-64** and
+**88/88 on aarch64**, which is the same table minus the four skips below. The
+x86-64 total was measured at the change that added E104, E105 and E106, the
+cases for the NixOS host directories, E107, E108 and E109, the cases for
+Fedora's RPM Fusion VA directories, E111 through E114b, the set that keeps
+`libcrypt.so.1` on the bundle-only list and off the host one, E115, E115a and
+E115b, the set that keeps the forwarders from allocating on their first call,
+and E116 through E116k, the bare-SONAME case, its control, the three branches
+its lookup walks, the five shapes in which a bundle copy must win, the musl
+object whose missing file is its own libc edge, the transitive shape #67
+reported, the missing dependency only the musl edge may unlock, and the
+relative path that is not a bare name.
 `experiments/run.ps1` drives the same three stage scripts for a machine with
 PowerShell and no POSIX shell.
 
@@ -58,7 +58,7 @@ naming the capability it lacks rather than the difference being unexplained:
 
 ⭐ **E23's skip is the one worth reading.** It was reporting MATCH on the ARM
 runner while asserting nothing, and skipping it with E22 is what stopped that.
-77 minus 4 is 73, and no case is missing for a reason nobody wrote down.
+92 minus 4 is 88, and no case is missing for a reason nobody wrote down.
 
 E1 through E13 measure the problem. E14 through E21 are one per fix from the first pass: the
 ELF self-test, the generated-shim compile and behaviour, and five selector
@@ -107,6 +107,9 @@ objects small enough that the mechanism is the only thing being measured:
 | E104 | the switched runtime's `--library-path` carries `/run/opengl-driver/lib` and `/run/current-system/sw/lib`, which NixOS publishes and no `ld.so.conf` names |
 | E105 | the shim finds a target under `/run/opengl-driver/lib`, the directory a NixOS host keeps its GPU userspace in |
 | E106 | `LIBVA_DRIVERS_PATH` gets `/run/opengl-driver/lib/dri`, the directory a NixOS host keeps its VA drivers in |
+| E107 | Fedora's RPM Fusion layout: `dri-nonfree`, `dri-freeworld` and `dri` all present, `dri-nonfree` answers and the assembled list carries them in that order. An alias on `LD_LIBRARY_PATH` pointing at the same libdir adds no duplicate |
+| E108 | `dri-nonfree` absent: `dri-freeworld` is still probed before `dri` and answers, and the list holds neither `dri-nonfree` nor a duplicate |
+| E109 | the control: with neither RPM Fusion directory present, `dri` still answers and neither sibling is appended ahead of it |
 | E75c / E75d / E75e / E75f | a shim with no target serves each name from the provider behind it in the lookup order; the no-preload control; the log line pinning the fallthrough; the same in EAGER mode |
 | E76 / E76b | the aarch64 trampolines and resolver RUN, under qemu-user, forwarding and absent paths both |
 

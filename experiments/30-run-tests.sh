@@ -1706,7 +1706,8 @@ echo "-- Q. libva's driver search: LIBVA_DRIVERS_PATH is ours to assemble"
 # library path can correct that, because no soname lookup ever happens.
 #
 # The feature under test: when libva.so.2 is in the process, the preload
-# appends the host's <libdir>/dri directories to LIBVA_DRIVERS_PATH,
+# appends each existing host <libdir>/dri-nonfree, <libdir>/dri-freeworld
+# and <libdir>/dri directory to LIBVA_DRIVERS_PATH, in that order and
 # behind anything already set, and touches nothing in a process that never
 # loads libva. The bundle's own lib/dri is never added: a bundle that
 # ships VA drivers manages this variable itself, and those entries already
@@ -1884,6 +1885,65 @@ if mkdir -p /run/opengl-driver/lib/dri 2>/dev/null; then
 else
     echo "  E106   SKIPPED - cannot create /run/opengl-driver/lib/dri: not root"
 fi
+
+# E107: Fedora's RPM Fusion packages install their VA drivers in sibling
+#       directories beside <libdir>/dri, and Fedora's libva searches them
+#       first. With all three present, dri-nonfree wins and the assembled
+#       list carries nonfree, freeworld, then dri in that order. A symlink
+#       alias on LD_LIBRARY_PATH must not add a second copy of any entry.
+mkdir -p /work/va/fedora/lib/dri-nonfree /work/va/fedora/lib/dri-freeworld \
+    /work/va/fedora/lib/dri /work/va/fedora-alias
+ln -s /work/va/fedora/lib /work/va/fedora-alias/lib
+gcc -shared -fPIC -O2 -DVA_VENDOR='"NONFREE"' va_drv.c \
+    -o /work/va/fedora/lib/dri-nonfree/vastub_drv_video.so 2>"$BERR" || bfail vastub-NONFREE
+gcc -shared -fPIC -O2 -DVA_VENDOR='"FREEWORLD"' va_drv.c \
+    -o /work/va/fedora/lib/dri-freeworld/vastub_drv_video.so 2>"$BERR" || bfail vastub-FREEWORLD
+gcc -shared -fPIC -O2 -DVA_VENDOR='"BASE"' va_drv.c \
+    -o /work/va/fedora/lib/dri/vastub_drv_video.so 2>"$BERR" || bfail vastub-BASE
+run E107 OK "nonfree-first order ok" sh -c '
+    out=$(env LD_LIBRARY_PATH=/work/va/fedora/lib:/work/va/fedora-alias/lib \
+              LD_PRELOAD=/work/cross-libc-dlopen.so ./va_consumer 2>&1)
+    case "$out" in
+        *fedora-alias*) echo "alias-duplicated: $out" ;;
+        "DRIVER=NONFREE env=[/work/va/fedora/lib/dri-nonfree:/work/va/fedora/lib/dri-freeworld:/work/va/fedora/lib/dri]"|\
+        "DRIVER=NONFREE env=[/work/va/fedora/lib/dri-nonfree:/work/va/fedora/lib/dri-freeworld:/work/va/fedora/lib/dri:"*)
+            echo "nonfree-first order ok" ;;
+        *) echo "unexpected: $out" ;;
+    esac'
+
+# E108: dri-nonfree absent, dri-freeworld present. The freeworld directory is
+#       still probed before dri, so it is the one that answers.
+mkdir -p /work/va/fedora-fw/lib/dri-freeworld /work/va/fedora-fw/lib/dri
+gcc -shared -fPIC -O2 -DVA_VENDOR='"FREEWORLD"' va_drv.c \
+    -o /work/va/fedora-fw/lib/dri-freeworld/vastub_drv_video.so 2>"$BERR" || bfail vastub-FREEWORLD2
+gcc -shared -fPIC -O2 -DVA_VENDOR='"BASE"' va_drv.c \
+    -o /work/va/fedora-fw/lib/dri/vastub_drv_video.so 2>"$BERR" || bfail vastub-BASE2
+run E108 OK "freeworld-first order ok" sh -c '
+    out=$(env LD_LIBRARY_PATH=/work/va/fedora-fw/lib \
+              LD_PRELOAD=/work/cross-libc-dlopen.so ./va_consumer 2>&1)
+    case "$out" in
+        *dri-nonfree*) echo "unexpected sibling: $out" ;;
+        "DRIVER=FREEWORLD env=[/work/va/fedora-fw/lib/dri-freeworld:/work/va/fedora-fw/lib/dri]"|\
+        "DRIVER=FREEWORLD env=[/work/va/fedora-fw/lib/dri-freeworld:/work/va/fedora-fw/lib/dri:"*)
+            echo "freeworld-first order ok" ;;
+        *) echo "unexpected: $out" ;;
+    esac'
+
+# E109: neither RPM Fusion directory exists. The base dri directory is still
+#       found, and no missing sibling directory is appended ahead of it.
+mkdir -p /work/va/fedora-base/lib/dri
+gcc -shared -fPIC -O2 -DVA_VENDOR='"BASE"' va_drv.c \
+    -o /work/va/fedora-base/lib/dri/vastub_drv_video.so 2>"$BERR" || bfail vastub-BASE3
+run E109 OK "base-only order ok" sh -c '
+    out=$(env LD_LIBRARY_PATH=/work/va/fedora-base/lib \
+              LD_PRELOAD=/work/cross-libc-dlopen.so ./va_consumer 2>&1)
+    case "$out" in
+        *dri-nonfree*|*dri-freeworld*) echo "unexpected sibling: $out" ;;
+        "DRIVER=BASE env=[/work/va/fedora-base/lib/dri]"|\
+        "DRIVER=BASE env=[/work/va/fedora-base/lib/dri:"*)
+            echo "base-only order ok" ;;
+        *) echo "unexpected: $out" ;;
+    esac'
 
 echo
 echo "================================================================"
