@@ -225,7 +225,7 @@ why things are the way they are, in the original wording.
 | ⛔ | |
 |---|---|
 | **Exactly one libc family in the process.** The whole design is that a second libc never enters. `tests/invariants.c` asserts it |
-| **Bundled sonames win.** Anything the bundle ships must resolve to the bundle's copy. Host directories are a fallback for what the bundle lacks, appended and never inserted |
+| **Bundled sonames win.** Anything the bundle ships must resolve to the bundle's copy, except a host glvnd dispatcher's `libGLdispatch.so.0` edge, which pairs with the host copy because glvnd's dispatch-table slot layout is not SONAME-versioned ([`docs/report/09-the-second-boundary.md`](docs/report/09-the-second-boundary.md) 9.24). Host directories are a fallback for what the bundle lacks, appended and never inserted |
 | **A bundle that ships its own vendor library keeps it.** Forwarding to the host's because the host has none puts two Mesas in one process |
 | **A shim that replaces a library exports everything that library exports.** A subset renders `glxgears` and then hands the next application `undefined symbol` |
 | **Generated files are regenerated, never edited.** `make shim`, `make gl-syms`, `make gles-syms`. Three checks fail the build on drift |

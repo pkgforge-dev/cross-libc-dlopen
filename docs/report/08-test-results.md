@@ -25,18 +25,22 @@ wrong.
 
 ### Tier 1, the evidence table
 
-`sh scripts/run-evidence.sh` reports **92/92 predictions held on x86-64** and
-**88/88 on aarch64**, which is the same table minus the four skips below. The
-x86-64 total was measured at the change that added E104, E105 and E106, the
-cases for the NixOS host directories, E107, E108 and E109, the cases for
-Fedora's RPM Fusion VA directories, E111 through E114b, the set that keeps
-`libcrypt.so.1` on the bundle-only list and off the host one, E115, E115a and
-E115b, the set that keeps the forwarders from allocating on their first call,
-and E116 through E116k, the bare-SONAME case, its control, the three branches
-its lookup walks, the five shapes in which a bundle copy must win, the musl
-object whose missing file is its own libc edge, the transitive shape #67
-reported, the missing dependency only the musl edge may unlock, and the
-relative path that is not a bare name.
+`sh scripts/run-evidence.sh` reports **114/114 predictions held on x86-64**.
+The aarch64 row was not rerun after E117 through E117q and E118, E118b, E118c
+and E118d were added; its last measured total is **88/88**, from the tree
+before those cases. The x86-64 total was measured at the change that added
+E104, E105 and E106, the cases for the NixOS host directories, E107, E108 and
+E109, the cases for Fedora's RPM Fusion VA directories, E111 through E114b, the
+set that keeps `libcrypt.so.1` on the bundle-only list and off the host one,
+E115, E115a and E115b, the set that keeps the forwarders from allocating on
+their first call, E116 through E116k, the bare-SONAME case, its control, the
+three branches its lookup walks, the five shapes in which a bundle copy must
+win, the musl object whose missing file is its own libc edge, the transitive
+shape #67 reported, the missing dependency only the musl edge may unlock, and
+the relative path that is not a bare name, E117 through E117q, the glvnd
+dispatcher whose libGLdispatch edge must use the host copy, and E118, E118b,
+E118c and E118d, the host/bundled dispatcher selection on a glvnd,
+self-contained and classic host and the fallback guard.
 `experiments/run.ps1` drives the same three stage scripts for a machine with
 PowerShell and no POSIX shell.
 
@@ -46,8 +50,8 @@ reports the missing capability rather than being silently omitted. That is why
 they were added to this table before they were measured: the machine that wrote
 them had no root, and CI had it.
 
-⚠ **The two totals differ by exactly the four cases aarch64 SKIPS**, each
-naming the capability it lacks rather than the difference being unexplained:
+⚠ **These four cases SKIP on aarch64**, each naming the capability it lacks
+rather than the difference being unexplained:
 
 | case | why it skips on aarch64 |
 |---|---|
@@ -58,7 +62,8 @@ naming the capability it lacks rather than the difference being unexplained:
 
 ⭐ **E23's skip is the one worth reading.** It was reporting MATCH on the ARM
 runner while asserting nothing, and skipping it with E22 is what stopped that.
-92 minus 4 is 88, and no case is missing for a reason nobody wrote down.
+The four skips are the same on every table size, and no case is missing for a
+reason nobody wrote down.
 
 E1 through E13 measure the problem. E14 through E21 are one per fix from the first pass: the
 ELF self-test, the generated-shim compile and behaviour, and five selector
@@ -92,6 +97,28 @@ objects small enough that the mechanism is the only thing being measured:
 | E116i | the shape #67 reported: the bare name resolves to a host object that needs no rewrite and the object below it needs a version the provider does not have. Only the child is rewritten, and the top-level object still finds it because the rewritten copy keeps its SONAME |
 | E116j | a bundle object whose own DEPENDENCY is the missing file, with a loadable host copy of the same name behind it. The loader's message names the dependency and never the bundle path, so no path comparison can identify it; the parent is left alone and the bundle's refusal stands |
 | E116k | a relative path carrying a slash is a path, not a bare name: the loader opens it as given, and the repair does not classify it, walk, or reload it |
+| E117a | glvnd core control: a host dispatcher with the feature off loads the host libGLdispatch named beside it, with no rewrite |
+| E117 | the host dispatcher with the feature on loads the HOST libGLdispatch instead of the bundled copy T4.2 would select |
+| E117b | a BUNDLED dispatcher still loads the BUNDLED libGLdispatch, so the exemption did not leak into bundle objects |
+| E117c | the host copy is named only by `LD_LIBRARY_PATH` |
+| E117d | `LD_LIBRARY_PATH` puts the bundle copy first and a wrong-class decoy between it and the host copy: both are skipped and the host copy answers |
+| E117e | the host copy is named only by `/etc/ld.so.conf` |
+| E117f | the host copy is named only by the conventional directory list in `/usr/lib` |
+| E117g | the exemption is narrow: T4.2 still selects the BUNDLE's other dependency while the glvnd core comes from the host |
+| E117h | the host copy is named only by the requiring dispatcher's `DT_RUNPATH`, with `$ORIGIN` expanded |
+| E117i | `LD_LIBRARY_PATH` comes before `DT_RUNPATH`, as it does for the loader |
+| E117j | `LD_LIBRARY_PATH` comes before a sibling core beside the dispatcher |
+| E117k | a symlinked bundle root still owns its canonical files, so the bundled copy is skipped |
+| E117l | no host copy can be named: the bundled fallback is kept |
+| E117m | only a wrong-class candidate exists: the loader refuses it and the bundled fallback answers |
+| E117n | the host core found by path needs a version rewrite, which the recursive `cld_load()` performs |
+| E117o | a dispatcher with no `DT_RUNPATH` finds a host core beside it |
+| E117p | `DT_RPATH` is searched before `LD_LIBRARY_PATH`, and `${ORIGIN}` expands in it |
+| E117q | a named host core that fails to load refuses the parent instead of letting the loader substitute the bundle copy |
+| E118 | a non-self-contained bundle on a glvnd host chooses the HOST dispatcher, so the shims share one glvnd stack |
+| E118b | a self-contained bundle carries its own vendor library and keeps the BUNDLED dispatcher |
+| E118c | a classic host with no vendor library still takes its own host target |
+| E118d | a host target that fails after mapping its host core refuses the bundled fallback |
 | E54 | a plugin's undeclared import cannot see its loader's closure when that closure was loaded `RTLD_LOCAL` |
 | E55 | its control: `RTLD_GLOBAL`, same two files, and it resolves |
 | E56 | preload constructors run in REVERSE of the `.preload` order |
@@ -120,7 +147,9 @@ drifts from what ships.
 ### Tier 1b, the AppImage end-to-end suite
 
 `experiments/appimage.ps1` runs real AppImages against real host drivers on
-five stages:
+five stages. ⚠ These totals were measured before the `gl-fwd` selector change
+in section 9.24; the glvnd host-shape `gtk4-demo` and the probe were also run
+with the new selector and Debian's host dispatchers and both stayed up.
 
 | stage | what it is | result |
 |---|---|---|
@@ -180,7 +209,7 @@ measuring BOTH host classes instead of declining to look at one of them. Section
 | T3.4 | driver provenance is the host's | **PASS**, below |
 | T3.7 | GL past the `glxgears` symbol set, with the frame read back | **PASS.** `glprobe` returns `64 128 191 255` from the pixel it cleared, on all three host classes (E63, E64, and 9.11). ⚠ Numbered T3.7 because it was added as a second T3.4 and collided with the row above, which is the one the "T3.4 detail" paragraph explains |
 | T4.1 | exactly one libc family | **PASS.** glibc mapped, musl not, with the feature on (E35) |
-| T4.2 | bundled wins, via `dladdr` | **PASS** |
+| T4.2 | bundled wins, via `dladdr` | **PASS** for versioned runtimes; a host glvnd dispatcher's `libGLdispatch.so.0` pairs with the host copy, see 9.24 |
 | T4.3 | no host file modified | **PASS.** Identical sha256 over `/usr/lib`, `/lib`, `/etc/ld.so.conf.d` |
 | T4.4 | no regression on glibc hosts | **PASS**, below, and E30-E39 on `debian:trixie-slim` |
 | T4.5 | 100 load/unload cycles, and 60 s of continuous rendering | **PASS.** Cycles: rss +68 kB, fds +0, rewritten images +0 over 99 steady-state cycles (E36). 60 s: rss 157656 kB, 5 fds, 48 threads, identical at t=6 s, 33 s and 60 s |

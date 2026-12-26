@@ -132,6 +132,14 @@ static void sweep_stale_cld_tmp(void) {
 	closedir(d);
 }
 
+static int cld_path_is_under(const char *path, const char *root) {
+	size_t len = strlen(root);
+	while (len > 1 && root[len - 1] == '/')
+		len--;
+	return strncmp(path, root, len) == 0 &&
+	       (path[len] == '\0' || path[len] == '/');
+}
+
 static int is_host_library_path(const char *path) {
 	const char *appdir = cld_root();
 
@@ -141,10 +149,14 @@ static int is_host_library_path(const char *path) {
 	// never treat anything shipped inside the bundle as a host library,
 	// mind the boundary so /opt/app does not swallow /opt/app-other
 	if (appdir && *appdir) {
-		size_t len = strlen(appdir);
-		while (len > 1 && appdir[len - 1] == '/')
-			len--;
-		if (strncmp(path, appdir, len) == 0 && (path[len] == '\0' || path[len] == '/'))
+		if (cld_path_is_under(path, appdir))
+			return 0;
+		// Callers compare canonicalized candidates, so a root reached by a
+		// symlink would miss a raw prefix match and classify the bundle as
+		// host. Resolve the root before answering.
+		char real[PATH_MAX];
+		if (realpath(appdir, real) && strcmp(real, appdir) != 0 &&
+		    cld_path_is_under(path, real))
 			return 0;
 	}
 
@@ -1893,6 +1905,24 @@ static int cld_is_core_library(const char *path) {
 	return 0;
 }
 
+// glvnd's core is the one dependency the bundled-beats-host rule must not
+// touch. Every glvnd dispatcher (libGL.so.1, libEGL.so.1, libGLESv2.so.2,
+// libGLX.so.0) has the slot layout of libGLdispatch.so.0's TLS dispatch table
+// baked into its generated entry stubs. That layout is not symbol-versioned:
+// two builds number the slots differently, and a dispatcher jumps through the
+// wrong entry when paired with the other build. Measured between a bundled
+// glvnd 1.7.1 and a host glvnd 1.7.0, where glGetIntegerv jumped through slot
+// 0x1f38 in the host dispatcher and 0x1f60 in the bundled one; GTK4 then read
+// zero for GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT and divided by it. A host
+// dispatcher needs the host's copy exactly as a bundled dispatcher needs the
+// bundled one. docs/report/09-the-second-boundary.md 9.24 has the transcript.
+static int cld_is_glvnd_core(const char *soname) {
+	return strcmp(soname, "libGLdispatch.so.0") == 0;
+}
+
+static char *cld_find_host_dep(const char *name, int depth,
+                               const char *parent, const struct cld_elf *pe);
+
 // Does the AppDir bundle a library with this soname? Fills `out` and returns 1.
 //
 // Only $APPDIR/lib is consulted, which is where sharun's lib4bin puts the
@@ -1970,6 +2000,7 @@ static void *cld_load(dlopen_func_t dlopen_orig, const char *canon, int flags, i
 		}
 	}
 	int needs_strip = 0;
+	int glvnd_dep_failed = 0;
 	struct cld_deps deps = { 0 };   /* {0}: a field added later cannot be left uninitialised */
 
 	// closure first, even a satisfiable parent may pull in children
@@ -2007,7 +2038,8 @@ static void *cld_load(dlopen_func_t dlopen_orig, const char *canon, int flags, i
 		// Loading the bundled copy is always safe: it is a glibc object built
 		// against the runtime we are already running.
 		char bundled[PATH_MAX];
-		if (cld_bundled_dep_path(dep, bundled, sizeof(bundled))) {
+		int glvnd_core = cld_is_glvnd_core(dep);
+		if (!glvnd_core && cld_bundled_dep_path(dep, bundled, sizeof(bundled))) {
 			void *bh = dlopen_orig(bundled, flags);
 			if (bh) {
 				DEBUG_PRINT("cross-libc-dlopen: %s -> bundled %s (host copy not used)\n",
@@ -2020,15 +2052,37 @@ static void *cld_load(dlopen_func_t dlopen_orig, const char *canon, int flags, i
 		}
 
 		char *candidate = NULL;
-		if (!musl_guest) {
-			void *dep_probe = dlopen_orig(dep, flags);
-			if (dep_probe)
-				continue;
-			DEBUG_PRINT("cross-libc-dlopen: linker refused %s, looking for the file\n", dep);
-			candidate = cld_path_from_dlerror();
+		if (glvnd_core) {
+			// A host dispatcher pairs with the host libGLdispatch; a probe
+			// by SONAME here would find the bundle's copy first. If no host
+			// copy can be named at all, keep the bundled fallback rather
+			// than turning a working same-version layout into a load failure.
+			candidate = cld_find_host_dep(dep, depth, canon, &e);
+			if (candidate) {
+				DEBUG_PRINT("cross-libc-dlopen: %s -> host %s (bundle copy not used)\n",
+				            dep, candidate);
+			} else if (cld_bundled_dep_path(dep, bundled, sizeof(bundled))) {
+				void *bh = dlopen_orig(bundled, flags);
+				if (bh) {
+					DEBUG_PRINT("cross-libc-dlopen: %s -> bundled %s (no host copy found)\n",
+					            dep, bundled);
+					if (deps.n < CLD_DEPS_MAX)
+						deps.h[deps.n++] = bh;
+					continue;
+				}
+				DEBUG_PRINT("cross-libc-dlopen: bundled %s present but would not load\n", bundled);
+			}
+		} else {
+			if (!musl_guest) {
+				void *dep_probe = dlopen_orig(dep, flags);
+				if (dep_probe)
+					continue;
+				DEBUG_PRINT("cross-libc-dlopen: linker refused %s, looking for the file\n", dep);
+				candidate = cld_path_from_dlerror();
+			}
+			if (!candidate)
+				candidate = cld_find_candidate(dep, depth);
 		}
-		if (!candidate)
-			candidate = cld_find_candidate(dep, depth);
 		if (!candidate) {
 			// Nothing opened it and nothing found it. Remember which soname
 			// that was: every symbol it would have provided is about to look
@@ -2051,8 +2105,20 @@ static void *cld_load(dlopen_func_t dlopen_orig, const char *canon, int flags, i
 			// closure provides it" from "genuinely nobody provides it".
 			if (dh && deps.n < CLD_DEPS_MAX)
 				deps.h[deps.n++] = dh;
+			// A named host core that failed to load must not let the parent
+			// fall back to a different libGLdispatch and repeat the #273
+			// mispairing.
+			if (glvnd_core && !dh && !cld_dryrun_enabled())
+				glvnd_dep_failed = 1;
 		}
 		free(dep_canon);
+	}
+
+	if (glvnd_dep_failed) {
+		DEBUG_PRINT("cross-libc-dlopen: refusing %s: its host libGLdispatch did not load\n",
+		            canon);
+		cld_free_elf(&e);
+		return NULL;
 	}
 
 	// NOW the satisfaction question can be answered: the closure is loaded, so
@@ -2193,6 +2259,7 @@ struct cld_soname {
 	const char *name;
 	char path[PATH_MAX];
 	int in_bundle;
+	int host_only;
 };
 
 // Will the loader keep searching past this candidate? That is exactly three
@@ -2244,12 +2311,18 @@ static int cld_soname_try(const char *dir, void *ctx) {
 		// loader wins over the host by rule, so a refusal of that copy is
 		// the answer: stop here, and do not walk on to a host file with the
 		// same name. Returning 0 would hand the caller a different library
-		// than the one it asked for.
-		c->in_bundle = 1;
+		// than the one it asked for. A host dependency lookup wants the host
+		// copy even when the bundle has one, so it skips instead.
 		free(canon);
+		if (c->host_only)
+			return 0;
+		c->in_bundle = 1;
 		return 1;
 	}
-	snprintf(c->path, sizeof c->path, "%s", canon);
+	if (snprintf(c->path, sizeof c->path, "%s", canon) >= (int)sizeof c->path) {
+		free(canon);
+		return 0;
+	}
 	free(canon);
 	return 1;
 }
@@ -2263,6 +2336,153 @@ static void cld_soname_conf_warn(void *ctx, const char *what, const char *detail
 	            detail ? ": " : "", detail ? detail : "");
 }
 
+// Walk the configured sources after LD_LIBRARY_PATH for one soname, in the
+// loader's order: what /etc/ld.so.conf names, then the conventional dirs.
+static int cld_soname_system_walk(struct cld_soname *c) {
+	if (ldconf_each_dir("/etc/ld.so.conf", cld_soname_try,
+	                    cld_soname_conf_warn, c))
+		return 1;
+	for (size_t i = 0; cld_host_libdirs[i]; i++)
+		if (cld_soname_try(cld_host_libdirs[i], c))
+			return 1;
+	return 0;
+}
+
+// Walk the process's own search list and then the configured sources.
+static int cld_soname_walk(struct cld_soname *c) {
+	if (cld_each_library_path_dir(cld_soname_try, c))
+		return 1;
+	return cld_soname_system_walk(c);
+}
+
+// Expand one colon-separated RPATH or RUNPATH entry. $ORIGIN and ${ORIGIN} are
+// the dynamic token a dispatcher's own runpath uses; any other token ($LIB,
+// $PLATFORM) is refused rather than guessed at, and a relative result is
+// skipped the same way cld_each_library_path_dir skips one.
+static int cld_expand_dynamic_path(const char *entry, const char *origin,
+                                   char *out, size_t outsz) {
+	if (!entry || !*entry || !origin || !outsz)
+		return 0;
+	size_t used = 0;
+	for (const char *p = entry; *p;) {
+		const char *rep = NULL;
+		size_t tok = 0;
+		if (strncmp(p, "${ORIGIN}", 9) == 0) {
+			rep = origin;
+			tok = 9;
+		} else if (strncmp(p, "$ORIGIN", 7) == 0 &&
+		           (p[7] == '\0' || p[7] == '/')) {
+			rep = origin;
+			tok = 7;
+		} else if (*p == '$') {
+			return 0;
+		}
+		if (rep) {
+			size_t n = strlen(rep);
+			if (used + n >= outsz)
+				return 0;
+			memcpy(out + used, rep, n);
+			used += n;
+			p += tok;
+		} else {
+			if (used + 1 >= outsz)
+				return 0;
+			out[used++] = *p++;
+		}
+	}
+	out[used] = '\0';
+	return out[0] == '/';
+}
+
+static int cld_each_dynamic_path_dir(const char *list, const char *origin,
+                                     int (*fn)(const char *, void *), void *ctx) {
+	if (!list || !*list)
+		return 0;
+	char *copy = strdup(list);
+	if (!copy)
+		return 0;
+	int answered = 0;
+	char *save = NULL;
+	for (char *p = strtok_r(copy, ":", &save); p;
+	     p = strtok_r(NULL, ":", &save)) {
+		char dir[PATH_MAX];
+		if (!cld_expand_dynamic_path(p, origin, dir, sizeof dir))
+			continue;
+		if (fn(dir, ctx)) {
+			answered = 1;
+			break;
+		}
+	}
+	free(copy);
+	return answered;
+}
+
+// The host copy a glvnd dispatcher's libGLdispatch.so.0 edge must use. The
+// loader would answer the name with the bundle's copy first because the
+// AppDir libdir leads its search path, so this names the host file directly
+// in the loader's own order: the requiring object's RPATH (when it has no
+// RUNPATH), LD_LIBRARY_PATH, its RUNPATH, then its sibling directory, what
+// /etc/ld.so.conf names and the conventional dirs. Bundle candidates and
+// candidates the loader refuses are skipped, not allowed to stop the walk.
+static char *cld_find_host_dep(const char *name, int depth,
+                               const char *parent, const struct cld_elf *pe) {
+	char origin[PATH_MAX] = "/";
+	if (parent) {
+		const char *slash = strrchr(parent, '/');
+		if (slash) {
+			size_t len = (size_t)(slash - parent);
+			if (len == 0)
+				len = 1;
+			if (len < sizeof origin) {
+				memcpy(origin, parent, len);
+				origin[len] = '\0';
+			}
+		}
+	}
+	const char *rpath = NULL, *runpath = NULL;
+	int has_runpath = 0;
+	if (pe && pe->dyn && pe->strtab) {
+		for (size_t i = 0; i < pe->dyn_num && pe->dyn[i].d_tag != DT_NULL; i++) {
+			ElfW(Sxword) tag = pe->dyn[i].d_tag;
+			if (tag != DT_RPATH && tag != DT_RUNPATH)
+				continue;
+			ElfW(Word) off = (ElfW(Word))pe->dyn[i].d_un.d_val;
+			const char *v = cld_valid_cstr(pe, off) ? pe->strtab + off : NULL;
+			if (tag == DT_RUNPATH) {
+				has_runpath = 1;
+				runpath = v;
+			} else {
+				rpath = v;
+			}
+		}
+	}
+
+	struct cld_soname c = { name, "", 0, 1 };
+	int found = 0;
+	if (!has_runpath && rpath)
+		found = cld_each_dynamic_path_dir(rpath, origin, cld_soname_try, &c);
+	if (!found)
+		found = cld_each_library_path_dir(cld_soname_try, &c);
+	if (!found && runpath)
+		found = cld_each_dynamic_path_dir(runpath, origin, cld_soname_try, &c);
+	if (!found) {
+		char *near = cld_find_candidate(name, depth);
+		if (near) {
+			char *canon = canonicalize_file_name(near);
+			free(near);
+			if (canon && is_host_library_path(canon) &&
+			    !cld_soname_loader_skips(canon) &&
+			    snprintf(c.path, sizeof c.path, "%s", canon) <
+			        (int)sizeof c.path)
+				found = 1;
+			free(canon);
+		}
+	}
+	if (!found)
+		cld_soname_system_walk(&c);
+	return c.path[0] ? strdup(c.path) : NULL;
+}
+
 // NULL with *in_bundle set means the loader's own order names a bundle copy
 // first, and the answer is whatever the loader said about it.
 static char *cld_host_soname(const char *name, int *in_bundle) {
@@ -2270,7 +2490,7 @@ static char *cld_host_soname(const char *name, int *in_bundle) {
 	if (!name || !*name || strchr(name, '/'))
 		return NULL;
 
-	struct cld_soname c = { name, "", 0 };
+	struct cld_soname c = { name, "", 0, 0 };
 	int found = 0;
 
 	// The bundle's own libdir first, which is the order sharun builds: it
@@ -2287,16 +2507,7 @@ static char *cld_host_soname(const char *name, int *in_bundle) {
 			found = cld_soname_try(bundled, &c);
 	}
 	if (!found)
-		found = cld_each_library_path_dir(cld_soname_try, &c);
-	if (!found)
-		found = ldconf_each_dir("/etc/ld.so.conf", cld_soname_try,
-		                        cld_soname_conf_warn, &c);
-	if (!found)
-		for (size_t i = 0; cld_host_libdirs[i]; i++)
-			if (cld_soname_try(cld_host_libdirs[i], &c)) {
-				found = 1;
-				break;
-			}
+		found = cld_soname_walk(&c);
 
 	if (c.in_bundle) {
 		*in_bundle = 1;

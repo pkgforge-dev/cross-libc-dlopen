@@ -58,10 +58,12 @@ touches it.
   is such a host: `libc6-i386` names `/usr/lib32` and `/lib32` in
   `zz_i386-biarch-compat.conf`, which sorts after `x86_64-linux-gnu.conf`. So
   the case pins the predicate, not a claim about any one distribution.
-- **The host-drivers demo AppDir bundles the glvnd dispatcher, so the shim
-  takes the bundled path on a glvnd host and never reaches the host lookup.**
-  Removing `libGL.so.1` from that AppDir is what exposes the path, and the
-  deletion is a harness step rather than a change to any shipped AppImage.
+- **A non-self-contained glvnd AppDir takes the host dispatcher.** A bundle
+  that carries its own vendor library keeps the bundled dispatcher, and a
+  classic host with no host target keeps the bundled fallback. The host-drivers
+  demo AppDir carries no vendor library and is the shape that reaches the host
+  lookup; removing `libGL.so.1` from it is a harness step rather than a change
+  to any shipped AppImage.
 - **A Qt6 GLX path does not link `libGL.so.1`.** `libqxcb-glx-integration.so`
   and `libQt6Gui.so.6` need `libGLX.so.0` and `libOpenGL.so.0`, so which arm a
   Qt application reaches depends on what else in its AppDir links

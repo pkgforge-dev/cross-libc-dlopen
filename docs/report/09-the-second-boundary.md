@@ -69,9 +69,11 @@ libc.
 The repair is [`src/gl-fwd.c`](../../src/gl-fwd.c): an object built with SONAME
 `libGL.so.1` and preloaded, so ld.so binds the application's `DT_NEEDED` to it
 and never loads the bundled dispatcher. At the first GL call it picks a target
-and every entry point forwards there, to the **bundled** dispatcher when the
-bundle or the host has a vendor library for it, where it works and the shim's
-job is to be invisible, and the host's classic `libGL.so.1` otherwise.
+and every entry point forwards there, to the **bundled** dispatcher for a
+self-contained bundle that carries its own vendor library, to the **host**
+dispatcher when a host target loads so the shims share the host glvnd and its
+`libGLdispatch`, and to the host's classic `libGL.so.1` otherwise.
+`CROSS_LIBC_DLOPEN_GL_TARGET` overrides either default.
 
 The one correctness rule is that **it must export everything the object it
 replaces exports**, because anything less is `undefined symbol` for the first
@@ -362,7 +364,9 @@ Totals with this section in: **40/40 on the musl host** with five named skips,
 and ubuntu:16.04 with nineteen named skips, **7/7** on the gtk4 stage, and
 **53/53** in the container suite on x86-64, and **50/50** on aarch64 with the
 three skips named in section 8, at the measurement this section records; the
-totals for the tree as it ships are **92/92** and **88/88** in section 8.
+totals for the tree as it ships are **114/114** on x86-64; aarch64 was not
+rerun after the new cases were added and its last measured total is **88/88**,
+in section 8.
 
 ### 9.8 What the shim does not do, stated as a number
 
@@ -1592,6 +1596,94 @@ selected and they are listed in that order; with `dri-nonfree` absent,
 selects it with no missing directory appended. E107 also puts a symlink alias
 on `LD_LIBRARY_PATH` and requires no duplicate entry. The first two fail
 against the old source, which appended only `dri`.
+
+### 9.24 A host glvnd dispatcher keeps the host libGLdispatch
+
+[AppManager issue #273](https://github.com/kem-a/AppManager/issues/273)
+reported the GTK4 AppManager failing to open on Bluefin GNOME OS under
+GL/Vulkan while Cairo worked. The reporter's comparison runs showed the
+host-drivers gtk4 demo exiting quickly under GL/Vulkan and the self-contained
+gtk4 demo staying open in all three renderer modes. The failure measured here
+on that host-drivers shape is a glvnd dispatcher whose compiled slot numbers
+do not match the `libGLdispatch.so.0` it was paired with.
+
+A glvnd dispatcher (`libGL.so.1`, `libEGL.so.1`, `libGLESv2.so.2`,
+`libGLX.so.0`) has the slot layout of `libGLdispatch.so.0`'s TLS dispatch table
+baked into its generated entry stubs. Those slot numbers are not part of the
+SONAME. Measured between Debian 13's host `libglvnd0` 1.7.0-1+b2
+(`/usr/lib/x86_64-linux-gnu/libGLESv2.so.2.1.0`) and the
+`gtk4-demo-host-drivers` AppImage's bundled glvnd 1.7.1
+(`AppDir/lib/libGLESv2.so.2.1.0`, whose `libGLdispatch.so.0` strings name
+`../libglvnd-v1.7.1/src`), the host dispatcher's `glGetIntegerv` stub jumped
+through slot `0x1f38` while the bundled dispatcher's stub jumped through
+`0x1f60`. T4.2's bundled-first rule selects the bundle's copy for the host
+dispatcher's `DT_NEEDED libGLdispatch.so.0`, so GTK4's
+`glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT)` returned without writing
+and `gsk_gl_device_get_for_display()` divided by zero (SIGFPE at
+`libgtk-4.so.1.2400.2+0x44da72`).
+
+`cld_is_glvnd_core()` in `src/cross-libc-dlopen.c` exempts that one soname from
+T4.2. `cld_find_host_dep()` names the host copy directly in the loader's order:
+the requiring object's `DT_RPATH` when it has no `DT_RUNPATH`,
+`LD_LIBRARY_PATH`, its `DT_RUNPATH` with `$ORIGIN` and `${ORIGIN}` expanded,
+the directory beside the requiring object on the load chain as a fallback
+outside the loader's order, what `/etc/ld.so.conf` names, and
+`cld_host_libdirs`. A bundle candidate and a candidate of another ELF class,
+byte order or machine are skipped, not allowed to end the walk. The copy has to
+be named directly because `dlopen("libGLdispatch.so.0")` finds the AppDir copy
+first on the loader's path. The found path goes through `cld_load()`
+recursively, so its own version rewrite and cache still apply. When no host
+copy can be named, the bundled fallback is kept rather than turning a
+same-version layout into a load failure. When a named host copy is found but
+fails to load, `cld_load()` refuses the parent so a later load cannot bind a
+different `libGLdispatch.so.0`. `is_host_library_path()` resolves a symlinked
+bundle root before the containment test. A bundled dispatcher opened through
+the pass-through keeps the bundle copy, and every other dependency still
+follows T4.2.
+
+`gl-fwd` keeps the bundled dispatcher for a self-contained bundle that carries
+its own vendor library. Every other bundle loads the host `libGL`, `libEGL` and
+`libGLESv2` dispatchers when a host target loads; the three shims are built
+from the same `gl-fwd.c`, so on a glvnd host they share the host glvnd and its
+`libGLdispatch`. `CROSS_LIBC_DLOPEN_GL_TARGET=host` overrides the
+self-contained default and `CROSS_LIBC_DLOPEN_GL_TARGET=bundled` forces the
+bundle. Without a loadable host target, the bundled dispatcher is the fallback
+unless a `libGLdispatch.so.0` is already mapped; a host core mapped by a failed
+host attempt refuses the bundled fallback.
+
+E117 through E117q and E118, E118b, E118c and E118d in
+`experiments/30-run-tests.sh` measure the library lookup, its error paths and
+dispatcher selection with stand-in `libGLdispatch.so.0` copies, dispatchers
+and a miniature `gl-fwd`. E117a, E117b, E117l, E117m, E118b and E118c are the
+controls that hold on both sources. Against the unmodified source E117,
+E117c through E117k, E117n through E117q, E118 and E118d report `MISMATCH`;
+with this change all of them match and the suite totals are in section 8.
+E117n gives the host core a versioned dependency its provider does not carry,
+so a path that skipped `cld_load()`'s rewrite cannot pass it. E117q gives the
+host core an undefined symbol and expects the refusal. E118d expects the
+bundled fallback to be refused when the host core is already mapped.
+
+The end-to-end run used `gtk4-demo-host-drivers-x86_64.AppImage`, Debian's
+glvnd 1.7.0 libraries named by `CROSS_LIBC_DLOPEN_GL_HOST_DIR` with
+`CROSS_LIBC_DLOPEN_GL_TARGET=host`, `GSK_RENDERER=gl` and
+`LIBGL_ALWAYS_SOFTWARE=1` on an Artix host with Mesa 26.3.2 and glibc 2.44,
+under Xvfb and software rendering. A probe that `dlopen`s `libEGL.so.1` and
+then `libGLESv2.so.2` and reads the same two values through `glGetIntegerv`
+printed:
+
+```
+unpatched probe:
+  probe: GL_VERSION=(null)
+  probe: GL_MAX_TEXTURE_SIZE=12345 (sentinel 12345)
+  probe: GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT=12345 (sentinel 12345)
+  gtk4-demo exit=136 (SIGFPE)
+
+patched probe:
+  probe: GL_VERSION=OpenGL ES 3.2 Mesa 26.3.2-arch1.2
+  probe: GL_MAX_TEXTURE_SIZE=16384 (sentinel 12345)
+  probe: GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT=16 (sentinel 12345)
+  gtk4-demo exit=124 (stayed up for the 8 second timeout)
+```
 
 ---
 

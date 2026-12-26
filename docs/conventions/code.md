@@ -157,7 +157,10 @@ needs a review.
   E9 measure why for glibc. musl's libc *can* be mapped by a glibc `ld.so`,
   which is worse rather than better, because it succeeds quietly.
 - **Bundled libraries always beat host libraries**, for everything except the
-  libc runtime set when Design R deliberately switches it.
+  libc runtime set when Design R deliberately switches it, and a host glvnd
+  dispatcher's `libGLdispatch.so.0` edge, which pairs with the host copy
+  because glvnd's dispatch-table slot layout is not SONAME-versioned
+  ([`09-the-second-boundary.md`](../report/09-the-second-boundary.md) 9.24).
 - **Never strip symbol versions partially.** `DT_VERSYM`, `DT_VERNEED`,
   `DT_VERDEF` and `DT_VERDEFNUM` go together. A verdef without its versym
   segfaults `ld.so`.
@@ -190,8 +193,9 @@ and `rs_library_path()` in
 switched one. Adding a directory to a path is not searching it, and the shim
 still never opens a library it was not handed by name.
 
-⚠ **[`../../src/gl-fwd.c`](../../src/gl-fwd.c) is the one deliberate exception,
-and it is bounded.** It resolves exactly ONE soname, the one it is
+⚠ **Two bounded reconstructions in [`../../src/cross-libc-dlopen.c`](../../src/cross-libc-dlopen.c) are deliberate exceptions, and they must not grow.** `cld_host_soname()` names one file behind a bare SONAME the loader resolved and refused (E116), and is consulted only after the loader's own answer. `cld_find_host_dep()` names the host `libGLdispatch.so.0` for a host glvnd dispatcher whose bundle copy cannot be used because its compiled slot layout would differ (E117, report 9.24). Both follow the loader's directory order; `cld_find_host_dep()` also checks the directory beside the load chain between `RUNPATH` and the system directories.
+
+⚠ **[`../../src/gl-fwd.c`](../../src/gl-fwd.c) is the third deliberate exception, and it is bounded.** It resolves exactly ONE soname, the one it is
 impersonating, because `ld.so` cannot: that name is taken by the shim itself,
 so `dlopen("libGL.so.1")` would hand back the shim's own handle and every
 forward would recurse. A closed, single-name lookup over a fixed directory list

@@ -120,10 +120,15 @@ sharun's `--library-path` already reaches**. A driver whose directory is named
 only in `/etc/ld.so.cache` is invisible without it.
 
 ⛔ **A bundle that ships its own vendor library must KEEP it.** Forwarding to
-the host's because the host has none puts two Mesas in one process. The default
-target is the bundled dispatcher whenever the bundle *or* the host has a vendor
-library for it, and the host's own library only otherwise; `examples/` shows the
-failure this rule exists to prevent.
+the host's because the host has none puts two Mesas in one process. Unset, a
+self-contained bundle keeps the bundled dispatcher, and every other bundle
+prefers the host dispatcher when one loads so the shims share the host glvnd
+and its `libGLdispatch`. `CROSS_LIBC_DLOPEN_GL_TARGET=host` overrides the
+self-contained default and `CROSS_LIBC_DLOPEN_GL_TARGET=bundled` forces the
+bundle. Without a loadable host target, the bundled dispatcher is the fallback
+unless a `libGLdispatch.so.0` is already mapped; a host core mapped by a failed
+host attempt refuses the bundled fallback. `examples/` shows the failure this
+rule exists to prevent.
 
 ### VA-API drivers
 

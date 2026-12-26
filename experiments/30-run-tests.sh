@@ -1945,6 +1945,379 @@ run E109 OK "base-only order ok" sh -c '
         *) echo "unexpected: $out" ;;
     esac'
 
+# ------------------------------------------------ R. glvnd's host core ----
+#
+# T4.2 says bundled libraries beat host libraries, and it is right for
+# versioned runtimes such as libstdc++ and libgcc_s. It is wrong for glvnd's
+# core: every dispatcher (libGL.so.1, libEGL.so.1, libGLESv2.so.2,
+# libGLX.so.0) has the slot layout of libGLdispatch.so.0 baked into its
+# generated entry stubs, and that layout is not part of the SONAME. A host
+# dispatcher paired with the bundle's core jumps through the wrong slot.
+# Measured with host glvnd 1.7.0 and bundled glvnd 1.7.1: glGetIntegerv jumped
+# through slot 0x1f38 while the bundled dispatch table numbered it 0x1f60,
+# GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT stayed unwritten, and GTK4 divided by it.
+# docs/report/09-the-second-boundary.md 9.24 has the measurement.
+#
+# The stand-ins here state the same predicate without a GPU: two
+# libGLdispatch.so.0 copies export cld_core_impl() with different answers,
+# and a dispatcher calls through its DT_NEEDED edge. The bundle ships a copy
+# and a host copy exists in the places the host lookup must try.
+G=/work/cld-glvnd
+B="$G/bundle"
+mkdir -p "$B/lib" "$G/host" "$G/host-lp" "$G/host-lp-core" \
+         "$G/host-conf" "$G/host-conf-core" "$G/host-usr" "$G/host-other" \
+         "$G/host-run/bin" "$G/host-run/core" "$G/host-near" "$G/host-none" \
+         "$G/host-sib" "$G/host-rpath/bin" "$G/host-rpath/core" "$G/host-ver" \
+         "$G/host-failcore" \
+         "$G/glfwd-host" "$G/glfwd-host-bad" "$G/glfwd-host-novendor" \
+         "$G/glfwd-host-fail" \
+         "$G/glfwd-bundle/lib" "$G/glfwd-bundle-self/lib" "$G/wrong"
+cat > glvnd_probe.c <<'CEOF'
+#include <dlfcn.h>
+#include <stdio.h>
+int main(int argc, char **argv) {
+    if (argc < 2) return 2;
+    void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (!h) { printf("FAILED: %s\n", dlerror()); return 1; }
+    const char *(*core)(void) = (const char *(*)(void))dlsym(h, "disp_core");
+    const char *(*other)(void) = (const char *(*)(void))dlsym(h, "disp_other");
+    if (!core) { printf("FAILED: no disp_core\n"); return 1; }
+    printf("OK: core=%s", core());
+    if (other) printf(" other=%s", other());
+    printf("\n");
+    return 0;
+}
+CEOF
+gcc -O2 glvnd_probe.c -o glvnd_probe -ldl 2>"$BERR" || bfail glvnd_probe
+cat > core_host.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_core_impl(void) { return "HOST"; }
+CEOF
+cat > core_bundle.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_core_impl(void) { return "BUNDLE"; }
+CEOF
+cat > disp_core.c <<'CEOF'
+extern const char *cld_core_impl(void);
+__attribute__((visibility("default")))
+const char *disp_core(void) { return cld_core_impl(); }
+CEOF
+cat > other_host.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_other_impl(void) { return "HOST"; }
+CEOF
+cat > other_bundle.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_other_impl(void) { return "BUNDLE"; }
+CEOF
+cat > disp_other.c <<'CEOF'
+extern const char *cld_core_impl(void);
+extern const char *cld_other_impl(void);
+__attribute__((visibility("default")))
+const char *disp_core(void) { return cld_core_impl(); }
+__attribute__((visibility("default")))
+const char *disp_other(void) { return cld_other_impl(); }
+CEOF
+gcc -shared -fPIC -O2 core_host.c -o "$G/host/libGLdispatch.so.0" \
+    -Wl,-soname,libGLdispatch.so.0 2>"$BERR" || bfail libGLdispatch-host
+gcc -shared -fPIC -O2 core_bundle.c -o "$B/lib/libGLdispatch.so.0" \
+    -Wl,-soname,libGLdispatch.so.0 2>"$BERR" || bfail libGLdispatch-bundle
+cp "$G/host/libGLdispatch.so.0" "$G/host-lp-core/libGLdispatch.so.0"
+cp "$G/host/libGLdispatch.so.0" "$G/host-conf-core/libGLdispatch.so.0"
+cp "$G/host/libGLdispatch.so.0" "$G/host-other/libGLdispatch.so.0"
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host/libclddisp.so" \
+    -L"$G/host" -l:libGLdispatch.so.0 -Wl,-rpath,'$ORIGIN' \
+    -Wl,-soname,libclddisp.so 2>"$BERR" || bfail libclddisp
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-lp/libclddisp-lp.so" \
+    -L"$G/host-lp-core" -l:libGLdispatch.so.0 \
+    -Wl,-soname,libclddisp-lp.so 2>"$BERR" || bfail libclddisp-lp
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-conf/libclddisp-conf.so" \
+    -L"$G/host-conf-core" -l:libGLdispatch.so.0 \
+    -Wl,-soname,libclddisp-conf.so 2>"$BERR" || bfail libclddisp-conf
+gcc -shared -fPIC -O2 other_host.c -o "$G/host-other/libcld-other.so.1" \
+    -Wl,-soname,libcld-other.so.1 2>"$BERR" || bfail libcld-other-host
+gcc -shared -fPIC -O2 other_bundle.c -o "$B/lib/libcld-other.so.1" \
+    -Wl,-soname,libcld-other.so.1 2>"$BERR" || bfail libcld-other-bundle
+gcc -shared -fPIC -O2 disp_other.c -o "$G/host-other/libclddisp-other.so" \
+    -L"$G/host-other" -l:libGLdispatch.so.0 -l:libcld-other.so.1 \
+    -Wl,-rpath,'$ORIGIN' -Wl,-soname,libclddisp-other.so \
+    2>"$BERR" || bfail libclddisp-other
+gcc -shared -fPIC -O2 disp_core.c -o "$B/lib/libcldbdisp.so" \
+    -L"$B/lib" -l:libGLdispatch.so.0 -Wl,-soname,libcldbdisp.so \
+    2>"$BERR" || bfail libcldbdisp
+# A candidate of the other ELF class that the loader skips, so the walk must
+# continue past it rather than hand this fake to cld_load().
+python3 -c 'import sys; sys.stdout.buffer.write(b"\x7fELF\x01\x01\x01" + b"\0"*57)' \
+    > "$G/wrong/libGLdispatch.so.0"
+# RUNPATH and precedence fixtures: each names the host core through one
+# different loader mechanism and returns its own label.
+cat > core_runpath.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_core_impl(void) { return "RUNPATH"; }
+CEOF
+cat > core_near.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_core_impl(void) { return "NEAR"; }
+CEOF
+cat > core_rpath.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_core_impl(void) { return "RPATH"; }
+CEOF
+gcc -shared -fPIC -O2 core_runpath.c -o "$G/host-run/core/libGLdispatch.so.0" \
+    -Wl,-soname,libGLdispatch.so.0 2>"$BERR" || bfail libGLdispatch-runpath
+gcc -shared -fPIC -O2 core_near.c -o "$G/host-near/libGLdispatch.so.0" \
+    -Wl,-soname,libGLdispatch.so.0 2>"$BERR" || bfail libGLdispatch-near
+cp "$G/host-near/libGLdispatch.so.0" "$G/host-sib/libGLdispatch.so.0"
+gcc -shared -fPIC -O2 core_rpath.c -o "$G/host-rpath/core/libGLdispatch.so.0" \
+    -Wl,-soname,libGLdispatch.so.0 2>"$BERR" || bfail libGLdispatch-rpath
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-run/bin/libclddisp-run.so" \
+    -L"$G/host-run/core" -l:libGLdispatch.so.0 \
+    -Wl,-rpath,'$ORIGIN/../core' -Wl,-soname,libclddisp-run.so \
+    2>"$BERR" || bfail libclddisp-run
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-near/libclddisp-near.so" \
+    -L"$G/host-near" -l:libGLdispatch.so.0 \
+    -Wl,-rpath,'$ORIGIN' -Wl,-soname,libclddisp-near.so \
+    2>"$BERR" || bfail libclddisp-near
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-sib/libclddisp-sib.so" \
+    -L"$G/host-sib" -l:libGLdispatch.so.0 \
+    -Wl,-soname,libclddisp-sib.so 2>"$BERR" || bfail libclddisp-sib
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-rpath/bin/libclddisp-rpath.so" \
+    -L"$G/host-rpath/core" -l:libGLdispatch.so.0 -Wl,--disable-new-dtags \
+    -Wl,-rpath,'${ORIGIN}/../core' -Wl,-soname,libclddisp-rpath.so \
+    2>"$BERR" || bfail libclddisp-rpath
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-none/libclddisp-none.so" \
+    -L"$G/host-lp-core" -l:libGLdispatch.so.0 \
+    -Wl,-soname,libclddisp-none.so 2>"$BERR" || bfail libclddisp-none
+# A host core that itself needs a version its provider no longer carries has
+# to go through cld_load()'s rewrite, not merely be opened by path.
+printf 'V1 { global: cld_ver_impl; local: *; };\n' > ver1.map
+printf 'V2 { global: cld_ver_impl; local: *; };\n' > ver2.map
+cat > corever_v1.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_ver_impl(void) { return "HOSTVER"; }
+CEOF
+cat > corever_v2.c <<'CEOF'
+__attribute__((visibility("default")))
+const char *cld_ver_impl(void) { return "UNUSED"; }
+CEOF
+cat > core_host_ver.c <<'CEOF'
+extern const char *cld_ver_impl(void);
+__attribute__((visibility("default")))
+const char *cld_core_impl(void) { return cld_ver_impl(); }
+CEOF
+gcc -shared -fPIC -O2 -Wl,--version-script=ver2.map \
+    -Wl,-soname,libcld-corever.so.1 corever_v2.c \
+    -o "$G/host-ver/libcld-corever.so.1" 2>"$BERR" || bfail corever-v2
+gcc -shared -fPIC -O2 core_host_ver.c \
+    -o "$G/host-ver/libGLdispatch.so.0" \
+    -L"$G/host-ver" -l:libcld-corever.so.1 -Wl,-rpath,'$ORIGIN' \
+    -Wl,-soname,libGLdispatch.so.0 2>"$BERR" || bfail libGLdispatch-host-ver
+gcc -shared -fPIC -O2 -Wl,--version-script=ver1.map \
+    -Wl,-soname,libcld-corever.so.1 corever_v1.c \
+    -o "$G/host-ver/libcld-corever.so.1" 2>"$BERR" || bfail corever-v1
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-ver/libclddisp-ver.so" \
+    -L"$G/host-ver" -l:libGLdispatch.so.0 -Wl,-rpath,'$ORIGIN' \
+    -Wl,-soname,libclddisp-ver.so 2>"$BERR" || bfail libclddisp-ver
+# A named host core that itself fails to load, and a host gl-fwd target that
+# fails only after its host core has mapped.
+cat > core_bad.c <<'CEOF'
+extern void cld_core_missing(void);
+__attribute__((visibility("default")))
+const char *cld_core_impl(void) { cld_core_missing(); return "BAD"; }
+CEOF
+gcc -shared -fPIC -O2 core_bad.c -o "$G/host-failcore/libGLdispatch.so.0" \
+    -Wl,-soname,libGLdispatch.so.0 2>"$BERR" || bfail libGLdispatch-bad
+gcc -shared -fPIC -O2 disp_core.c -o "$G/host-failcore/libclddisp-bad.so" \
+    -L"$G/host-failcore" -l:libGLdispatch.so.0 \
+    -Wl,-soname,libclddisp-bad.so 2>"$BERR" || bfail libclddisp-bad
+ln -sfn "$B" "$G/bundle-link"
+# gl-fwd's target selection stand-ins: a good host target, a bad bundled
+# target, and a marker file that says a vendor library exists.
+cp libtgt.so "$G/glfwd-host/libtgt.so"
+: > "$G/glfwd-host/libGLX_fake.so.0"
+cp libtgt.so "$G/glfwd-host-novendor/libtgt.so"
+cat > tgt_fail.c <<'CEOF'
+extern const char *cld_core_impl(void);
+extern int cld_tgt_missing_data;
+__attribute__((visibility("default")))
+long t_ints(long a, long b, long c, long d, long e, long f, long g, long h) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;
+    return cld_core_impl()[0] + cld_tgt_missing_data;
+}
+CEOF
+gcc -shared -fPIC -O2 tgt_fail.c -o "$G/glfwd-host-fail/libtgt.so" \
+    -L"$G/host" -l:libGLdispatch.so.0 -Wl,-soname,libtgt.so \
+    2>"$BERR" || bfail glfwd-fail-target
+cp "$G/host/libGLdispatch.so.0" "$G/glfwd-host-fail/libGLdispatch.so.0"
+: > "$G/glfwd-host-fail/libGLX_fake.so.0"
+cat > tgt_bad.c <<'CEOF'
+__attribute__((visibility("default")))
+long t_ints(long a, long b, long c, long d, long e, long f, long g, long h) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;
+    return 0;
+}
+CEOF
+gcc -shared -fPIC -O2 tgt_bad.c -o "$G/glfwd-bundle/lib/libtgt.so" \
+    -Wl,-soname,libtgt.so 2>"$BERR" || bfail glfwd-bad-target
+cp "$G/glfwd-bundle/lib/libtgt.so" "$G/glfwd-host-bad/libtgt.so"
+: > "$G/glfwd-host-bad/libGLX_fake.so.0"
+cp libtgt.so "$G/glfwd-bundle-self/lib/libtgt.so"
+: > "$G/glfwd-bundle-self/lib/libGLX_fake.so.0"
+
+# E117a: the feature-off control. No rewriting and no bundled preference; the
+#        loader finds the host core through the dispatcher's own RUNPATH.
+run E117a OK "OK: core=HOST" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN=0 CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host/libclddisp.so"
+# E117: the host dispatcher with the feature on must load the HOST
+#       libGLdispatch, not the bundle's copy T4.2 would select.
+run E117 OK "OK: core=HOST" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host/libclddisp.so"
+# E117b: the other direction. A dispatcher inside the bundle still gets the
+#        bundle's core; the exemption is for host dispatchers only.
+run E117b OK "OK: core=BUNDLE" \
+    env LD_LIBRARY_PATH="$B/lib" CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$B/lib/libcldbdisp.so"
+# E117c: the host copy is named only by the process's own library path.
+run E117c OK "OK: core=HOST" \
+    env LD_LIBRARY_PATH="$G/host-lp-core" CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-lp/libclddisp-lp.so"
+# E117d: the same path puts the bundle's copy FIRST and a wrong-class decoy
+#        in between. Both must be skipped, not stop the walk, and the host
+#        copy behind them must answer.
+run E117d OK "OK: core=HOST" \
+    env LD_LIBRARY_PATH="$B/lib:$G/wrong:$G/host-lp-core" \
+        CROSS_LIBC_DLOPEN_ROOT="$B" LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-lp/libclddisp-lp.so"
+# E117e: the host copy is named only by /etc/ld.so.conf.
+printf '%s\n' "$G/host-conf-core" > /etc/ld.so.conf.d/zz-cld-glvnd.conf
+run E117e OK "OK: core=HOST" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-conf/libclddisp-conf.so"
+rm -f /etc/ld.so.conf.d/zz-cld-glvnd.conf
+# E117f: the host copy is named only by the conventional directory list.
+#        On the bullseye floor /etc/ld.so.conf does not name /usr/lib, so the
+#        conventional list is the branch that answers.
+if [ ! -e /usr/lib/libGLdispatch.so.0 ]; then
+    cp "$G/host/libGLdispatch.so.0" /usr/lib/libGLdispatch.so.0
+    gcc -shared -fPIC -O2 disp_core.c -o "$G/host-usr/libclddisp-usr.so" \
+        -L/usr/lib -l:libGLdispatch.so.0 -Wl,-soname,libclddisp-usr.so \
+        2>"$BERR" || bfail libclddisp-usr
+    run E117f OK "OK: core=HOST" \
+        env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+            LD_PRELOAD=/work/cross-libc-dlopen.so \
+            ./glvnd_probe "$G/host-usr/libclddisp-usr.so"
+    rm -f /usr/lib/libGLdispatch.so.0
+else
+    echo "  E117f  SKIPPED - /usr/lib/libGLdispatch.so.0 already exists"
+fi
+# E117g: the exemption is narrow. T4.2 still loads the BUNDLE's libcld-other
+#        while only the glvnd core comes from the host.
+run E117g OK "OK: core=HOST other=BUNDLE" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-other/libclddisp-other.so"
+# E117h: the host copy is named only by the requiring dispatcher's RUNPATH,
+#        including the $ORIGIN token.
+run E117h OK "OK: core=RUNPATH" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-run/bin/libclddisp-run.so"
+# E117i: LD_LIBRARY_PATH comes before RUNPATH, as it does for the loader.
+run E117i OK "OK: core=HOST" \
+    env LD_LIBRARY_PATH="$G/host-lp-core" CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-run/bin/libclddisp-run.so"
+# E117j: LD_LIBRARY_PATH comes before a sibling core beside the dispatcher.
+run E117j OK "OK: core=HOST" \
+    env LD_LIBRARY_PATH="$G/host-lp-core" CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-near/libclddisp-near.so"
+# E117k: a symlinked bundle root still owns its canonical files, so the
+#        bundled copy is skipped and the host copy behind it answers.
+run E117k OK "OK: core=HOST" \
+    env LD_LIBRARY_PATH="$G/bundle-link/lib:$G/host-lp-core" \
+        CROSS_LIBC_DLOPEN_ROOT="$G/bundle-link" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-lp/libclddisp-lp.so"
+# E117l: no host copy is nameable, so the bundled fallback is kept rather
+#        than turning the load into a failure.
+run E117l OK "OK: core=BUNDLE" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-none/libclddisp-none.so"
+# E117m: only a wrong-class candidate is visible, so the loader refuses it
+#        and the same bundled fallback answers.
+run E117m OK "OK: core=BUNDLE" \
+    env LD_LIBRARY_PATH="$G/wrong" CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-none/libclddisp-none.so"
+# E117n: the host core is found by path and also needs rewriting; the recursive
+#        cld_load() strips its version edge before loading it.
+run E117n OK "OK: core=HOSTVER" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-ver/libclddisp-ver.so"
+# E117o: a dispatcher with no RUNPATH finds the host core beside it.
+run E117o OK "OK: core=NEAR" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-sib/libclddisp-sib.so"
+# E117p: DT_RPATH (not RUNPATH) is searched before LD_LIBRARY_PATH, and
+#        ${ORIGIN} expands in it.
+run E117p OK "OK: core=RPATH" \
+    env LD_LIBRARY_PATH="$G/host-lp-core" CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-rpath/bin/libclddisp-rpath.so"
+# E117q: a named host core that fails to load refuses the parent instead of
+#        letting the loader substitute the bundle's copy.
+run E117q FAIL "FAILED:" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$B" \
+        LD_PRELOAD=/work/cross-libc-dlopen.so \
+        ./glvnd_probe "$G/host-failcore/libclddisp-bad.so"
+
+# E118: a non-self-contained bundle on a glvnd host chooses the HOST
+#       dispatcher, so all three shims share one glvnd stack and core.
+run E118 OK "OK: first-call ints=204" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$G/glfwd-bundle" \
+        CROSS_LIBC_DLOPEN_GL_HOST_DIR="$G/glfwd-host" \
+        LD_PRELOAD="/work/cross-libc-dlopen.so:/work/tgt-fwd.so" ./tramp2
+# E118b: a self-contained bundle carries its own vendor library and keeps its
+#        BUNDLED dispatcher even when the host has one.
+run E118b OK "OK: first-call ints=204" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$G/glfwd-bundle-self" \
+        CROSS_LIBC_DLOPEN_GL_HOST_DIR="$G/glfwd-host-bad" \
+        LD_PRELOAD="/work/cross-libc-dlopen.so:/work/tgt-fwd.so" ./tramp2
+# E118c: a classic host with no vendor library still takes its own host
+#        target instead of the bundled dispatcher.
+run E118c OK "OK: first-call ints=204" \
+    env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$G/glfwd-bundle" \
+        CROSS_LIBC_DLOPEN_GL_HOST_DIR="$G/glfwd-host-novendor" \
+        LD_PRELOAD="/work/cross-libc-dlopen.so:/work/tgt-fwd.so" ./tramp2
+# E118d: the host target fails after mapping its host core, so the bundled
+#        fallback is refused rather than paired with that host core.
+run E118d OK "bundled-fallback-refused" sh -c '
+    out=$(env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT='$G'/glfwd-bundle \
+              CROSS_LIBC_DLOPEN_GL_HOST_DIR='$G'/glfwd-host-fail \
+              CROSS_LIBC_DLOPEN_DEBUG=1 \
+              LD_PRELOAD="/work/cross-libc-dlopen.so:/work/tgt-fwd.so" \
+              ./tramp2 2>&1)
+    case "$out" in
+        *"libGLdispatch.so.0 is already mapped"*)
+            echo bundled-fallback-refused ;;
+        *) echo "unexpected: $out" ;;
+    esac'
+rm -rf "$G" glvnd_probe glvnd_probe.c core_host.c core_bundle.c \
+       core_runpath.c core_near.c core_rpath.c core_bad.c core_host_ver.c \
+       corever_v1.c corever_v2.c ver1.map ver2.map disp_core.c \
+       disp_other.c other_host.c other_bundle.c tgt_bad.c tgt_fail.c
+
 echo
 echo "================================================================"
 echo " predictions matched: $PASS   mismatched: $FAIL"

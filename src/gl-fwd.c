@@ -22,8 +22,11 @@
  *     and bridges the remaining imports. RTLD_GLOBAL, because that is the
  *     shape a DT_NEEDED libGL has natively and classic Mesa's DRI driver
  *     relies on it (see glfwd_open_target).
- *   - glvnd host: the BUNDLED dispatcher, which works there. The shim becomes
- *     one extra jump and nothing else changes.
+ *   - glvnd host: the HOST dispatcher, loaded through cross-libc-dlopen.so so
+ *     all three shims share the host's glvnd and its libGLdispatch. A
+ *     self-contained bundle that carries its own vendor library keeps its
+ *     bundled dispatcher instead, because that is the stack it was built and
+ *     tested against.
  *
  * WHY THE TABLE IS GENERATED. A shim that replaces a library must export
  * everything that library exports; anything less is `undefined symbol` for the
@@ -61,6 +64,7 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <link.h>
 #include <sched.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -870,6 +874,27 @@ static int glfwd_host_has_vendor(void) {
 	return glfwd_each_dir(glfwd_try_vendor, NULL);
 }
 
+/* Is a libGLdispatch already mapped? Its loaded SONAME makes that the core
+ * both dispatchers would bind to, so the bundled fallback must not load a
+ * dispatcher after a host core is present. */
+static int glfwd_phdr_libdispatch(struct dl_phdr_info *info, size_t size, void *data) {
+	(void)size;
+	const char *name = info->dlpi_name;
+	const char *base = strrchr(name, '/');
+	base = base ? base + 1 : name;
+	if (strncmp(base, "libGLdispatch.so.0", 18) == 0) {
+		*(int *)data = 1;
+		return 1;
+	}
+	return 0;
+}
+
+static int glfwd_libdispatch_loaded(void) {
+	int found = 0;
+	dl_iterate_phdr(glfwd_phdr_libdispatch, &found);
+	return found;
+}
+
 /* The bundled EGL dispatcher is the libglvnd this AppImage was built with, and
  * libglvnd finds a host's EGL vendor only through __EGL_VENDOR_LIBRARY_DIRS,
  * or the datadir compiled into it. That compiled default is the BUILD host's
@@ -969,30 +994,27 @@ static void *glfwd_open_target(const char **how) {
 		have_bundled = access(bundled, R_OK) == 0;
 	}
 
-	/* The bundle's own vendor is asked about FIRST and separately, because the
-	 * two answers mean different things: "the bundle can stand on its own" is
-	 * a reason to leave it alone, while "the host has a vendor" is only a
-	 * reason to believe the bundled dispatcher will find something. */
+	/* A self-contained bundle carries its own vendor library, so its bundled
+	 * dispatcher is the stack it was built and tested against and it keeps
+	 * it. Every other bundle prefers the host dispatcher when the host has a
+	 * vendor library, so all three shims share one host glvnd and its
+	 * libGLdispatch instead of pairing a host dispatcher with the bundle's
+	 * core. The bundled dispatcher remains the fallback for a classic host
+	 * with no host target. */
 	int bundle_vendor = !force_host && have_bundled && glfwd_bundle_has_vendor();
-	int host_vendor   = !force_host && have_bundled && !bundle_vendor &&
+	int host_vendor   = !force_host && !force_bundled && !bundle_vendor &&
 	                    glfwd_host_has_vendor();
-	int use_bundled = force_bundled || bundle_vendor || host_vendor;
+	int use_bundled = force_bundled || bundle_vendor;
 	if (use_bundled && have_bundled) {
 		glfwd_set_egl_vendor_env();  /* the dispatcher finds its vendor through it */
 		/* RTLD_GLOBAL so the dispatcher's whole export table reaches the global
 		 * scope: the entry points this shim does not own must still resolve. */
 		void *h = dlopen(bundled, RTLD_LAZY | RTLD_GLOBAL | RTLD_NODELETE);
 		if (h) {
-			/* Which of the two reasons, because they are not the same claim:
-			 * one says the AppImage is self-contained, the other says the host
-			 * can serve it. Reporting both as "the host has a vendor library"
-			 * is how a self-contained AppImage looked like a host one. */
-			*how = bundle_vendor
-			           ? "bundled dispatcher (the BUNDLE has its own vendor "
-			             "library; the AppImage is self-contained)"
-			       : host_vendor
-			           ? "bundled dispatcher (the host has a vendor library)"
-			           : "bundled dispatcher (forced)";
+			*how = force_bundled
+			           ? "bundled dispatcher (forced)"
+			           : "bundled dispatcher (the BUNDLE has its own vendor "
+			             "library; the AppImage is self-contained)";
 			glfwd_log("target %s -- %s\n", bundled, *how);
 			return h;
 		}
@@ -1002,12 +1024,14 @@ static void *glfwd_open_target(const char **how) {
 
 	char host[PATH_MAX];
 	host[0] = '\0';
+	int host_attempted = 0;
 	if (!force_bundled) {
 		struct glfwd_soname_lookup lk = { GLFWD_SONAME, "" };
 		if (glfwd_each_dir(glfwd_try_soname, &lk))
 			snprintf(host, sizeof host, "%s", lk.path);
 	}
 	if (!force_bundled && host[0]) {
+		host_attempted = 1;
 		/* RTLD_GLOBAL is the point here, not a detail. Natively an
 		 * application's DT_NEEDED libGL.so.1 sits in the global scope, and
 		 * classic Mesa's DRI driver imports _glapi_* with NO DT_NEEDED edge on
@@ -1019,7 +1043,9 @@ static void *glfwd_open_target(const char **how) {
 		 * a win over bundled ones that they do not have natively either. */
 		void *h = dlopen(host, RTLD_LAZY | RTLD_GLOBAL);
 		if (h) {
-			*how = "host library (no vendor library for the bundled one)";
+			*how = host_vendor
+			           ? "host library (the host has a glvnd vendor library)"
+			           : "host library (no vendor library for the bundled one)";
 			glfwd_log("target %s -- %s\n", host, *how);
 			return h;
 		}
@@ -1046,10 +1072,18 @@ static void *glfwd_open_target(const char **how) {
 	}
 
 	if (!use_bundled && have_bundled) {
+		if (glfwd_libdispatch_loaded()) {
+			glfwd_log("bundled %s not loaded: libGLdispatch.so.0 is already mapped\n",
+			          bundled);
+			*how = "nothing";
+			return NULL;
+		}
 		glfwd_set_egl_vendor_env();  /* same need: this dispatcher reads it too */
 		void *h = dlopen(bundled, RTLD_LAZY | RTLD_GLOBAL | RTLD_NODELETE);
 		if (h) {
-			*how = "bundled dispatcher (nothing better on this host)";
+			*how = host_attempted
+			           ? "bundled dispatcher (host dispatcher would not load)"
+			           : "bundled dispatcher (nothing better on this host)";
 			glfwd_log("target %s -- %s\n", bundled, *how);
 			return h;
 		}
