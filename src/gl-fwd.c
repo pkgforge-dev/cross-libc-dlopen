@@ -714,7 +714,8 @@ static const char *const glfwd_names[GLFWD_COUNT] = {
  * Freedesktop-sdk layouts (GNOME OS / Bluefin) keep Mesa and the GL vendor
  * libraries under <triplet>/GL/default/lib. That directory is not in
  * /etc/ld.so.conf, so the host vendor probe and dispatcher lookup need it in
- * list 3. The vendor JSON is under <triplet>/GL/default/share/glvnd.
+ * list 3. The vendor JSON under <triplet>/GL/default/share is published in
+ * XDG_DATA_DIRS by sharun, not searched here.
  */
 static const char *const glfwd_host_dirs[] = {
 	"/run/opengl-driver/lib", "/run/current-system/sw/lib",
@@ -880,46 +881,17 @@ static int glfwd_host_has_vendor(void) {
  * libglvnd finds a host's EGL vendor only through __EGL_VENDOR_LIBRARY_DIRS,
  * or the datadir compiled into it. That compiled default is the BUILD host's
  * layout, /usr/share/glvnd/egl_vendor.d, which a non-FHS host does not have.
- * NixOS publishes its vendor json under /run/opengl-driver/share/glvnd and
- * puts that data root in XDG_DATA_DIRS, so derive the variable from
+ * NixOS is exactly that case: its vendor json sits under
+ * /run/opengl-driver/share/glvnd/egl_vendor.d, and the launcher publishes the
+ * host's data roots in XDG_DATA_DIRS. So derive the variable from
  * XDG_DATA_DIRS, probing <dir>/glvnd/egl_vendor.d for each entry, the same
  * act the launcher does for a bundle that ships its own share directory.
- * Freedesktop-sdk keeps it at <triplet>/GL/default/share/glvnd/egl_vendor.d,
- * which is appended whether or not XDG_DATA_DIRS names it. When XDG_DATA_DIRS
- * names no existing vendor directory, the compiled default is included ahead
- * of it because setting the variable replaces that default.
  *
  * Only the EGL and GLES shims set GLFWD_VENDOR_DIR, and only they forward to
  * an EGL dispatcher that reads this variable; the GL shim has NULL and is
  * skipped. An existing value is never clobbered, so a user's or a launcher's
- * choice wins, and a host with none of those directories is left on the
- * compiled default rather than pointed at an empty list. */
-static int glfwd_egl_vendor_add(char *result, size_t cap, size_t *used,
-                                const char *cand) {
-	DIR *d = opendir(cand);
-	if (!d)
-		return 0;
-	closedir(d);
-	for (const char *at = result; *at; ) {
-		const char *end = strchr(at, ':');
-		size_t seg = end ? (size_t)(end - at) : strlen(at);
-		if (seg == strlen(cand) && strncmp(at, cand, seg) == 0)
-			return 0;
-		if (!end)
-			break;
-		at = end + 1;
-	}
-	size_t clen = strlen(cand);
-	if (*used + clen + (*used > 0 ? 1 : 0) + 1 > cap)
-		return 0;
-	if (*used > 0)
-		result[(*used)++] = ':';
-	memcpy(result + *used, cand, clen);
-	*used += clen;
-	result[*used] = '\0';
-	return 1;
-}
-
+ * choice wins, and a host whose XDG_DATA_DIRS names no vendor directory is
+ * left on the compiled default rather than pointed at an empty list. */
 static void glfwd_set_egl_vendor_env(void) {
 	const char *vdir = GLFWD_VENDOR_DIR;
 	if (!vdir)
@@ -933,40 +905,40 @@ static void glfwd_set_egl_vendor_env(void) {
 	const char *sub = vdir + plen;      /* "glvnd/egl_vendor.d" */
 
 	const char *xdg = cld_getenv("XDG_DATA_DIRS", NULL);
-	char *copy = xdg ? strdup(xdg) : NULL;
+	if (!xdg)
+		return;
+	char *copy = strdup(xdg);
+	if (!copy)
+		return;
 
 	char result[4096];
 	size_t used = 0;
 	result[0] = '\0';
-	if (copy) {
-		for (char *dir = strtok(copy, ":"); dir; dir = strtok(NULL, ":")) {
-			char cand[PATH_MAX];
-			if (*dir != '/')
-				continue;
-			int n = snprintf(cand, sizeof cand, "%s/%s", dir, sub);
-			if (n < 0 || (size_t)n >= sizeof cand)
-				continue;
-			glfwd_egl_vendor_add(result, sizeof result, &used, cand);
-		}
-		free(copy);
+	for (char *dir = strtok(copy, ":"); dir; dir = strtok(NULL, ":")) {
+		char cand[PATH_MAX];
+		if (*dir != '/')
+			continue;
+		int n = snprintf(cand, sizeof cand, "%s/%s", dir, sub);
+		if (n < 0 || (size_t)n >= sizeof cand)
+			continue;
+		DIR *d = opendir(cand);
+		if (!d)
+			continue;
+		closedir(d);
+		size_t clen = strlen(cand);
+		if (used + clen + (used > 0 ? 1 : 0) + 1 > sizeof result)
+			break;
+		if (used > 0)
+			result[used++] = ':';
+		memcpy(result + used, cand, clen);
+		used += clen;
+		result[used] = '\0';
 	}
-
-	/* __EGL_VENDOR_LIBRARY_DIRS replaces libglvnd's compiled default, so
-	 * keep that default in the list when XDG_DATA_DIRS named nothing. */
-	if (used == 0)
-		glfwd_egl_vendor_add(result, sizeof result, &used, vdir);
-
-	/* Freedesktop-sdk keeps its vendor JSON under <triplet>/GL/default/share,
-	 * not /usr/share or the XDG data roots. */
-	char gl_default[PATH_MAX];
-	int n = snprintf(gl_default, sizeof gl_default, "/usr/lib/" GLFWD_TRIPLET
-	                 "/GL/default/share/%s", sub);
-	if (n > 0 && (size_t)n < sizeof gl_default)
-		glfwd_egl_vendor_add(result, sizeof result, &used, gl_default);
+	free(copy);
 
 	if (used > 0 && !cld_getenv("__EGL_VENDOR_LIBRARY_DIRS", NULL)) {
 		setenv("__EGL_VENDOR_LIBRARY_DIRS", result, 0);
-		glfwd_log("__EGL_VENDOR_LIBRARY_DIRS=%s\n", result);
+		glfwd_log("__EGL_VENDOR_LIBRARY_DIRS=%s, from XDG_DATA_DIRS\n", result);
 	}
 }
 

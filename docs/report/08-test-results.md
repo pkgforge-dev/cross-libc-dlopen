@@ -25,8 +25,8 @@ wrong.
 
 ### Tier 1, the evidence table
 
-`sh scripts/run-evidence.sh` reports **98/98 predictions held on x86-64**.
-The aarch64 row was not rerun after E117 through E117e were added; its last
+`sh scripts/run-evidence.sh` reports **96/96 predictions held on x86-64**.
+The aarch64 row was not rerun after E117 through E117c were added; its last
 measured total is **88/88**, from the tree before those cases. The x86-64
 total was measured at the change that added E104, E105 and E106, the cases for
 the NixOS host directories, E107, E108 and E109, the cases for Fedora's RPM
@@ -36,9 +36,9 @@ E115b, the set that keeps the forwarders from allocating on their first call,
 E116 through E116k, the bare-SONAME case, its control, the three branches its
 lookup walks, the five shapes in which a bundle copy must win, the musl object
 whose missing file is its own libc edge, the transitive shape #67 reported,
-the missing dependency only the musl edge may unlock, and the relative path
-that is not a bare name, and E117 through E117e, the freedesktop-sdk
-`GL/default` library and EGL vendor paths.
+the missing dependency only the musl edge may unlock, the relative path that is
+not a bare name, and E117 through E117c, the freedesktop-sdk `GL/default/lib`
+host paths.
 `experiments/run.ps1` drives the same three stage scripts for a machine with
 PowerShell and no POSIX shell.
 
@@ -99,8 +99,6 @@ objects small enough that the mechanism is the only thing being measured:
 | E117a | a vendor marker in `<triplet>/GL/default/lib` makes the shim choose the bundle over a bad host target |
 | E117b | the switched runtime's `--library-path` carries `<triplet>/GL/default/lib` |
 | E117c | a bare-SONAME repair finds the host file in `<triplet>/GL/default/lib` |
-| E117d | the bundled EGL dispatcher gets `<triplet>/GL/default/share/glvnd/egl_vendor.d` and keeps `/usr/share/glvnd/egl_vendor.d` when `XDG_DATA_DIRS` is unset |
-| E117e | with `XDG_DATA_DIRS` naming a vendor directory, `__EGL_VENDOR_LIBRARY_DIRS` carries both it and `<triplet>/GL/default/share/glvnd/egl_vendor.d` |
 | E54 | a plugin's undeclared import cannot see its loader's closure when that closure was loaded `RTLD_LOCAL` |
 | E55 | its control: `RTLD_GLOBAL`, same two files, and it resolves |
 | E56 | preload constructors run in REVERSE of the `.preload` order |

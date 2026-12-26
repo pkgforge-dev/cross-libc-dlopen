@@ -1583,72 +1583,7 @@ else
     echo "  E117a  SKIPPED - cannot stage /usr/lib/libtgt.so or /usr/lib/libtgt.so exists"
 fi
 
-# E117d: the bundled EGL dispatcher finds its vendor JSON only when
-#        __EGL_VENDOR_LIBRARY_DIRS gets the freedesktop GL/default/share path
-#        and still keeps the compiled /usr/share/glvnd default beside it.
-#        E117e is the same with XDG_DATA_DIRS naming another vendor directory.
-gcc -shared -fPIC -O2 $CET \
-    -DGLFWD_TABLE='"tgt-fwd.h"' -DGLFWD_TAG='"tgt-egl-fwd.so"' \
-    -DGLFWD_VENDOR_DIR='"/usr/share/glvnd/egl_vendor.d"' \
-    -DGLFWD_GETPROC='"t_getproc"' \
-    -Wl,-soname,libtgt.so gl-fwd.c -o tgt-egl-fwd.so -ldl \
-    2>"$BERR" || bfail tgt-egl-fwd.so
-GLDSHARE="/usr/lib/$TRIPLET/GL/default/share/glvnd/egl_vendor.d"
-VENDORDEF=/usr/share/glvnd/egl_vendor.d
-XDGROOT=/work/cld-xdg-root
-XDGVENDOR="$XDGROOT/glvnd/egl_vendor.d"
-EGLBUNDLE=/work/cld-egl-bundle
-if mkdir -p "$GLDSHARE" "$VENDORDEF" "$XDGVENDOR" "$EGLBUNDLE/lib" 2>/dev/null &&
-   cp libtgt.so "$EGLBUNDLE/lib/libtgt.so" 2>/dev/null; then
-    : > "$GLDSHARE/50_fake.json"
-    : > "$VENDORDEF/50_fake_compiled.json"
-    : > "$XDGVENDOR/50_fake_xdg.json"
-    run E117d OK "GL-default-vendor-dir" \
-        env GLD="$GLDSHARE" VDEF="$VENDORDEF" BUNDLE="$EGLBUNDLE" \
-            SHIM="$PWD/tgt-egl-fwd.so" sh -c '
-            out=$(env -u XDG_DATA_DIRS -u __EGL_VENDOR_LIBRARY_DIRS \
-                      CROSS_LIBC_DLOPEN_ROOT="$BUNDLE" CROSS_LIBC_DLOPEN_DEBUG=1 \
-                      LD_PRELOAD="$SHIM" ./tramp2 2>&1)
-            vline=$(printf "%s\n" "$out" |
-                    sed -n "s/.*__EGL_VENDOR_LIBRARY_DIRS=//p" | head -1)
-            hasgl=0; hasdef=0; ok=0
-            case ":$vline:" in *":$GLD:"*) hasgl=1 ;; esac
-            case ":$vline:" in *":$VDEF:"*) hasdef=1 ;; esac
-            case "$out" in *"OK: first-call ints=204"*) ok=1 ;; esac
-            if [ "$hasgl" = 1 ] && [ "$hasdef" = 1 ] && [ "$ok" = 1 ]; then
-                echo GL-default-vendor-dir
-            else
-                echo "unexpected: $out"
-            fi'
-    run E117e OK "XDG-and-GL-default-vendor-dirs" \
-        env GLD="$GLDSHARE" XDG="$XDGVENDOR" BUNDLE="$EGLBUNDLE" \
-            SHIM="$PWD/tgt-egl-fwd.so" sh -c '
-            out=$(env -u __EGL_VENDOR_LIBRARY_DIRS \
-                      XDG_DATA_DIRS="${XDG%/glvnd/egl_vendor.d}" \
-                      CROSS_LIBC_DLOPEN_ROOT="$BUNDLE" CROSS_LIBC_DLOPEN_DEBUG=1 \
-                      LD_PRELOAD="$SHIM" ./tramp2 2>&1)
-            vline=$(printf "%s\n" "$out" |
-                    sed -n "s/.*__EGL_VENDOR_LIBRARY_DIRS=//p" | head -1)
-            hasgl=0; hasxdg=0; ok=0
-            case ":$vline:" in *":$GLD:"*) hasgl=1 ;; esac
-            case ":$vline:" in *":$XDG:"*) hasxdg=1 ;; esac
-            case "$out" in *"OK: first-call ints=204"*) ok=1 ;; esac
-            if [ "$hasgl" = 1 ] && [ "$hasxdg" = 1 ] && [ "$ok" = 1 ]; then
-                echo XDG-and-GL-default-vendor-dirs
-            else
-                echo "unexpected: $out"
-            fi'
-    rm -f "$GLDSHARE/50_fake.json" "$VENDORDEF/50_fake_compiled.json" \
-          "$XDGVENDOR/50_fake_xdg.json"
-    rmdir -p "$GLDSHARE" 2>/dev/null || true
-    rmdir -p "$VENDORDEF" 2>/dev/null || true
-    rmdir -p "$XDGVENDOR" 2>/dev/null || true
-    rm -rf "$XDGROOT"
-else
-    echo "  E117d  SKIPPED - cannot write the GL/default or XDG vendor dir"
-    echo "  E117e  SKIPPED - cannot write the GL/default or XDG vendor dir"
-fi
-rm -rf "$EGLBUNDLE" tgt-egl-fwd.so tgt_bad.c
+rm -f tgt_bad.c
 rmdir -p "$GLDLIB" 2>/dev/null || true
 
 # E75c: a shim with no target must not shadow the providers behind it. The
