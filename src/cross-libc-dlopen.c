@@ -1621,10 +1621,13 @@ VISIBLE void cross_libc_dlopen_init_now(void) {
 // /usr/lib64/dri-freeworld and /usr/lib64/dri. NixOS is
 // neither FHS nor ld.so.conf: hardware.graphics publishes the host's
 // userspace under /run/opengl-driver/lib, the directory sharun appends for the
-// bundled runtime. A missed access() costs nothing.
+// bundled runtime. Freedesktop-sdk layouts (GNOME OS / Bluefin) keep Mesa and
+// the GL vendor libraries under <triplet>/GL/default/lib. A missed access()
+// costs nothing.
 static const char *const cld_host_libdirs[] = {
 	"/run/opengl-driver/lib", "/run/current-system/sw/lib",
 	"/usr/lib/" CLD_TRIPLET, "/lib/" CLD_TRIPLET,
+	"/usr/lib/" CLD_TRIPLET "/GL/default/lib",
 	"/usr/lib64", "/lib64",
 	"/usr/lib", "/lib",
 	"/usr/local/lib", "/usr/local/lib64",

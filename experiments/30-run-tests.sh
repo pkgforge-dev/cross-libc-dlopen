@@ -408,6 +408,24 @@ else
         echo "  E104   SKIPPED - cannot create /run/opengl-driver/lib: not root"
     fi
 
+    # E117b: the freedesktop-sdk GL/default libdir is on the assembled library
+    #        path for the same reason as the NixOS ones: a host whose GPU
+    #        userspace lives only there must be visible to the switched runtime.
+    if mkdir -p "/usr/lib/$TRIPLET/GL/default/lib" 2>/dev/null; then
+        run E117b OK "OK: GL/default/lib on the library path" \
+            env GLD="/usr/lib/$TRIPLET/GL/default/lib" APP="$PWD/app_old" \
+                HOSTD="$PWD/goodhost" sh -c '
+                lp=$(env APPDIR="$APP" ./runtime-select --probe \
+                            --host-dir "$HOSTD" --no-self-test |
+                     sed -n "s/^library-path : //p")
+                case ":$lp:" in
+                    *:"$GLD":*) echo "OK: GL/default/lib on the library path" ;;
+                    *) echo "MISSING: $GLD from $lp" ;;
+                esac'
+    else
+        echo "  E117b  SKIPPED - cannot create /usr/lib/$TRIPLET/GL/default/lib: not root"
+    fi
+
     # ---- the build-time strict-environment option -------------------------
     #
     # APPDIR is a convention this project does not own: an AppImage runtime
@@ -800,6 +818,20 @@ CEOF
             *"cannot open shared object file"*) echo relative-path-not-a-bare-name ;;
             *) echo "unexpected: $out" ;;
         esac'
+
+    # E117c: the host copy is named only by the freedesktop GL/default libdir.
+    #        The loader finds it through an explicit --library-path, which the
+    #        repair cannot see, and the conventional list has to name it.
+    GLD="/usr/lib/$TRIPLET/GL/default/lib"
+    if mkdir -p "$GLD" 2>/dev/null &&
+       cp /work/libnew.so "$GLD/libcldbare-gld.so" 2>/dev/null; then
+        run E117c OK "OK: newlib_answer=99" \
+            env -u LD_LIBRARY_PATH LD_PRELOAD="$PRELOAD" \
+                $LD --library-path "$GLD" ./barename libcldbare-gld.so
+        rm -f "$GLD/libcldbare-gld.so"
+    else
+        echo "  E117c  SKIPPED - cannot create $GLD"
+    fi
 
     rm -rf /work/bare-bundle /work/bare-bundle-lp /work/bare-bundle-sub "$BUNDLE" "$TRANS" \
            /work/bare-broken.so /work/bare-ldpath /work/bare-conf \
@@ -1510,6 +1542,114 @@ if mkdir -p /run/opengl-driver/lib 2>/dev/null &&
 else
     echo "  E105   SKIPPED - cannot write /run/opengl-driver/lib: not root"
 fi
+
+# E117: freedesktop-sdk publishes its GPU userspace under
+#       <triplet>/GL/default/lib and does not name it in /etc/ld.so.conf. The
+#       shim has to find its target there with the conf file still gone.
+GLDLIB="/usr/lib/$TRIPLET/GL/default/lib"
+if mkdir -p "$GLDLIB" 2>/dev/null &&
+   cp libtgt.so "$GLDLIB/libtgt.so" 2>/dev/null; then
+    run E117 OK "target $GLDLIB/libtgt.so" fwd_noenv ./tramp2
+    rm -f "$GLDLIB/libtgt.so"
+else
+    echo "  E117   SKIPPED - cannot write $GLDLIB"
+fi
+
+# E117a: the same directory is a host-vendor marker. A host target outside it
+#        must lose to the bundle when glfwd_host_has_vendor() finds a vendor
+#        library in GL/default/lib. The host target in the standard dir is a
+#        stub returning zero, so choosing it fails the probe.
+cat > tgt_bad.c <<'CEOF'
+__attribute__((visibility("default")))
+long t_ints(long a, long b, long c, long d, long e, long f, long g, long h) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;
+    return 0;
+}
+CEOF
+GLDBUNDLE=/work/cld-gl-default-bundle
+if mkdir -p "$GLDLIB" 2>/dev/null && [ ! -e /usr/lib/libtgt.so ] &&
+   [ -w /usr/lib ]; then
+    gcc -shared -fPIC -O2 tgt_bad.c -o /usr/lib/libtgt.so \
+        -Wl,-soname,libtgt.so 2>"$BERR" || bfail tgt_bad
+    mkdir -p "$GLDBUNDLE/lib"
+    cp libtgt.so "$GLDBUNDLE/lib/libtgt.so"
+    : > "$GLDLIB/libGLX_fake.so.0"
+    run E117a OK "OK: first-call ints=204" \
+        env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$GLDBUNDLE" \
+            LD_PRELOAD="$PWD/tgt-fwd.so" ./tramp2
+    rm -f /usr/lib/libtgt.so "$GLDLIB/libGLX_fake.so.0"
+    rm -rf "$GLDBUNDLE"
+else
+    echo "  E117a  SKIPPED - cannot stage /usr/lib/libtgt.so or /usr/lib/libtgt.so exists"
+fi
+
+# E117d: the bundled EGL dispatcher finds its vendor JSON only when
+#        __EGL_VENDOR_LIBRARY_DIRS gets the freedesktop GL/default/share path
+#        and still keeps the compiled /usr/share/glvnd default beside it.
+#        E117e is the same with XDG_DATA_DIRS naming another vendor directory.
+gcc -shared -fPIC -O2 $CET \
+    -DGLFWD_TABLE='"tgt-fwd.h"' -DGLFWD_TAG='"tgt-egl-fwd.so"' \
+    -DGLFWD_VENDOR_DIR='"/usr/share/glvnd/egl_vendor.d"' \
+    -DGLFWD_GETPROC='"t_getproc"' \
+    -Wl,-soname,libtgt.so gl-fwd.c -o tgt-egl-fwd.so -ldl \
+    2>"$BERR" || bfail tgt-egl-fwd.so
+GLDSHARE="/usr/lib/$TRIPLET/GL/default/share/glvnd/egl_vendor.d"
+VENDORDEF=/usr/share/glvnd/egl_vendor.d
+XDGROOT=/work/cld-xdg-root
+XDGVENDOR="$XDGROOT/glvnd/egl_vendor.d"
+EGLBUNDLE=/work/cld-egl-bundle
+if mkdir -p "$GLDSHARE" "$VENDORDEF" "$XDGVENDOR" "$EGLBUNDLE/lib" 2>/dev/null &&
+   cp libtgt.so "$EGLBUNDLE/lib/libtgt.so" 2>/dev/null; then
+    : > "$GLDSHARE/50_fake.json"
+    : > "$VENDORDEF/50_fake_compiled.json"
+    : > "$XDGVENDOR/50_fake_xdg.json"
+    run E117d OK "GL-default-vendor-dir" \
+        env GLD="$GLDSHARE" VDEF="$VENDORDEF" BUNDLE="$EGLBUNDLE" \
+            SHIM="$PWD/tgt-egl-fwd.so" sh -c '
+            out=$(env -u XDG_DATA_DIRS -u __EGL_VENDOR_LIBRARY_DIRS \
+                      CROSS_LIBC_DLOPEN_ROOT="$BUNDLE" CROSS_LIBC_DLOPEN_DEBUG=1 \
+                      LD_PRELOAD="$SHIM" ./tramp2 2>&1)
+            vline=$(printf "%s\n" "$out" |
+                    sed -n "s/.*__EGL_VENDOR_LIBRARY_DIRS=//p" | head -1)
+            hasgl=0; hasdef=0; ok=0
+            case ":$vline:" in *":$GLD:"*) hasgl=1 ;; esac
+            case ":$vline:" in *":$VDEF:"*) hasdef=1 ;; esac
+            case "$out" in *"OK: first-call ints=204"*) ok=1 ;; esac
+            if [ "$hasgl" = 1 ] && [ "$hasdef" = 1 ] && [ "$ok" = 1 ]; then
+                echo GL-default-vendor-dir
+            else
+                echo "unexpected: $out"
+            fi'
+    run E117e OK "XDG-and-GL-default-vendor-dirs" \
+        env GLD="$GLDSHARE" XDG="$XDGVENDOR" BUNDLE="$EGLBUNDLE" \
+            SHIM="$PWD/tgt-egl-fwd.so" sh -c '
+            out=$(env -u __EGL_VENDOR_LIBRARY_DIRS \
+                      XDG_DATA_DIRS="${XDG%/glvnd/egl_vendor.d}" \
+                      CROSS_LIBC_DLOPEN_ROOT="$BUNDLE" CROSS_LIBC_DLOPEN_DEBUG=1 \
+                      LD_PRELOAD="$SHIM" ./tramp2 2>&1)
+            vline=$(printf "%s\n" "$out" |
+                    sed -n "s/.*__EGL_VENDOR_LIBRARY_DIRS=//p" | head -1)
+            hasgl=0; hasxdg=0; ok=0
+            case ":$vline:" in *":$GLD:"*) hasgl=1 ;; esac
+            case ":$vline:" in *":$XDG:"*) hasxdg=1 ;; esac
+            case "$out" in *"OK: first-call ints=204"*) ok=1 ;; esac
+            if [ "$hasgl" = 1 ] && [ "$hasxdg" = 1 ] && [ "$ok" = 1 ]; then
+                echo XDG-and-GL-default-vendor-dirs
+            else
+                echo "unexpected: $out"
+            fi'
+    rm -f "$GLDSHARE/50_fake.json" "$VENDORDEF/50_fake_compiled.json" \
+          "$XDGVENDOR/50_fake_xdg.json"
+    rmdir -p "$GLDSHARE" 2>/dev/null || true
+    rmdir -p "$VENDORDEF" 2>/dev/null || true
+    rmdir -p "$XDGVENDOR" 2>/dev/null || true
+    rm -rf "$XDGROOT"
+else
+    echo "  E117d  SKIPPED - cannot write the GL/default or XDG vendor dir"
+    echo "  E117e  SKIPPED - cannot write the GL/default or XDG vendor dir"
+fi
+rm -rf "$EGLBUNDLE" tgt-egl-fwd.so tgt_bad.c
+rmdir -p "$GLDLIB" 2>/dev/null || true
 
 # E75c: a shim with no target must not shadow the providers behind it. The
 #       preload wins the lookup, so with tgt-fwd.so preloaded the binary's

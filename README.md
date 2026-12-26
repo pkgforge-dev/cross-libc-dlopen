@@ -62,8 +62,9 @@ boundary is the same everywhere and the only gap a bundled app can hit there is
 the libc one (gap 1). The loader is also ahead of glvnd on one practical point:
 it already reads `XDG_DATA_DIRS` to find ICD manifests, so a non-FHS host that
 publishes its driver paths there just works. glvnd's EGL and GLES discovery has
-no such standard, which is why `egl-fwd.so` has to derive
-`__EGL_VENDOR_LIBRARY_DIRS` from `XDG_DATA_DIRS` itself.
+no such standard, which is why `egl-fwd.so` derives
+`__EGL_VENDOR_LIBRARY_DIRS` from `XDG_DATA_DIRS`, the compiled vendor directory
+and freedesktop-sdk's `<triplet>/GL/default/share/glvnd/egl_vendor.d` itself.
 
 ⭐ **This is a preload, not an AppImage feature.** It needs a dynamically
 linked process whose libc differs from the driver's. An AppImage is the

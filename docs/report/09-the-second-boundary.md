@@ -362,7 +362,9 @@ Totals with this section in: **40/40 on the musl host** with five named skips,
 and ubuntu:16.04 with nineteen named skips, **7/7** on the gtk4 stage, and
 **53/53** in the container suite on x86-64, and **50/50** on aarch64 with the
 three skips named in section 8, at the measurement this section records; the
-totals for the tree as it ships are **92/92** and **88/88** in section 8.
+totals for the tree as it ships are **98/98** on x86-64; aarch64 was not rerun
+after E117 through E117e were added and its last measured total is **88/88**,
+in section 8.
 
 ### 9.8 What the shim does not do, stated as a number
 
@@ -1592,6 +1594,38 @@ selected and they are listed in that order; with `dri-nonfree` absent,
 selects it with no missing directory appended. E107 also puts a symlink alias
 on `LD_LIBRARY_PATH` and requires no duplicate entry. The first two fail
 against the old source, which appended only `dri`.
+
+### 9.24 Freedesktop-sdk's `GL/default` directories are on the host paths
+
+Freedesktop-sdk installs its GL stack under `<triplet>/GL/default/lib` and its
+EGL vendor JSON under `<triplet>/GL/default/share/glvnd/egl_vendor.d`.
+[GNOME's `gnome-build-meta`](https://github.com/GNOME/gnome-build-meta/blob/master/elements/gnomeos-deps/nvidia-drivers.bst)
+writes the vendor files there, and the
+[AppManager issue #273](https://github.com/kem-a/AppManager/issues/273) log
+records glvnd trying
+`/usr/lib/x86_64-linux-gnu/GL/default/lib/libEGL_mesa.so.0`. The tests stage
+both directories there with no `/etc/ld.so.conf` entry; no Bluefin image was
+measured here.
+
+`glfwd_host_dirs`, `cld_host_libdirs` and `rs_host_libdirs` carry
+`<triplet>/GL/default/lib` after the `<triplet>` directory, so the shim finds a
+host target or vendor library there, the bare-SONAME repair and the VA driver
+probe see that libdir, and the switched runtime puts it on `--library-path`.
+`glfwd_set_egl_vendor_env()` also probes
+`<triplet>/GL/default/share/glvnd/egl_vendor.d` whether or not `XDG_DATA_DIRS`
+is set, keeps the compiled `/usr/share/glvnd/egl_vendor.d` when XDG named no
+directory, and logs the resulting `__EGL_VENDOR_LIBRARY_DIRS`.
+
+E117 through E117e in `experiments/30-run-tests.sh` stage directories under
+`/usr/lib/<triplet>/GL/default` and measure the paths: E117 the shim target
+lookup, E117a the host vendor probe choosing the bundle over a bad host target,
+E117b the assembled runtime library path, E117c a bare-SONAME repair (the VA
+probe uses the same `cld_host_libdirs` array), E117d the bundled EGL vendor
+directory with `XDG_DATA_DIRS` unset and the compiled default beside it, and
+E117e the same with `XDG_DATA_DIRS` naming another vendor directory. Against
+the unmodified source the suite reports 92 matched and 6 mismatched, all six
+new cases; with the change it reports 98 matched and 0 mismatched on x86-64, in
+section 8.
 
 ---
 
