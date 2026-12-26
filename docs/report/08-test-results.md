@@ -25,18 +25,20 @@ wrong.
 
 ### Tier 1, the evidence table
 
-`sh scripts/run-evidence.sh` reports **92/92 predictions held on x86-64** and
-**88/88 on aarch64**, which is the same table minus the four skips below. The
-x86-64 total was measured at the change that added E104, E105 and E106, the
-cases for the NixOS host directories, E107, E108 and E109, the cases for
-Fedora's RPM Fusion VA directories, E111 through E114b, the set that keeps
+`sh scripts/run-evidence.sh` reports **96/96 predictions held on x86-64**.
+The aarch64 row was not rerun after E117 through E117c were added; its last
+measured total is **88/88**, from the tree before those cases. The x86-64
+total was measured at the change that added E104, E105 and E106, the cases for
+the NixOS host directories, E107, E108 and E109, the cases for Fedora's RPM
+Fusion VA directories, E111 through E114b, the set that keeps
 `libcrypt.so.1` on the bundle-only list and off the host one, E115, E115a and
 E115b, the set that keeps the forwarders from allocating on their first call,
-and E116 through E116k, the bare-SONAME case, its control, the three branches
-its lookup walks, the five shapes in which a bundle copy must win, the musl
-object whose missing file is its own libc edge, the transitive shape #67
-reported, the missing dependency only the musl edge may unlock, and the
-relative path that is not a bare name.
+E116 through E116k, the bare-SONAME case, its control, the three branches its
+lookup walks, the five shapes in which a bundle copy must win, the musl object
+whose missing file is its own libc edge, the transitive shape #67 reported,
+the missing dependency only the musl edge may unlock, the relative path that is
+not a bare name, and E117 through E117c, the freedesktop-sdk `GL/default/lib`
+host paths.
 `experiments/run.ps1` drives the same three stage scripts for a machine with
 PowerShell and no POSIX shell.
 
@@ -46,8 +48,8 @@ reports the missing capability rather than being silently omitted. That is why
 they were added to this table before they were measured: the machine that wrote
 them had no root, and CI had it.
 
-⚠ **The two totals differ by exactly the four cases aarch64 SKIPS**, each
-naming the capability it lacks rather than the difference being unexplained:
+⚠ **These four cases SKIP on aarch64**, each naming the capability it lacks
+rather than the difference being unexplained:
 
 | case | why it skips on aarch64 |
 |---|---|
@@ -58,7 +60,8 @@ naming the capability it lacks rather than the difference being unexplained:
 
 ⭐ **E23's skip is the one worth reading.** It was reporting MATCH on the ARM
 runner while asserting nothing, and skipping it with E22 is what stopped that.
-92 minus 4 is 88, and no case is missing for a reason nobody wrote down.
+The skips are the same on every table size, and no case is missing for a reason
+nobody wrote down.
 
 E1 through E13 measure the problem. E14 through E21 are one per fix from the first pass: the
 ELF self-test, the generated-shim compile and behaviour, and five selector
@@ -92,6 +95,10 @@ objects small enough that the mechanism is the only thing being measured:
 | E116i | the shape #67 reported: the bare name resolves to a host object that needs no rewrite and the object below it needs a version the provider does not have. Only the child is rewritten, and the top-level object still finds it because the rewritten copy keeps its SONAME |
 | E116j | a bundle object whose own DEPENDENCY is the missing file, with a loadable host copy of the same name behind it. The loader's message names the dependency and never the bundle path, so no path comparison can identify it; the parent is left alone and the bundle's refusal stands |
 | E116k | a relative path carrying a slash is a path, not a bare name: the loader opens it as given, and the repair does not classify it, walk, or reload it |
+| E117 | `gl-fwd` finds a host target in `<triplet>/GL/default/lib` with no `/etc/ld.so.conf` entry |
+| E117a | a vendor marker in `<triplet>/GL/default/lib` makes the shim choose the bundle over a bad host target |
+| E117b | the switched runtime's `--library-path` carries `<triplet>/GL/default/lib` |
+| E117c | a bare-SONAME repair finds the host file in `<triplet>/GL/default/lib` |
 | E54 | a plugin's undeclared import cannot see its loader's closure when that closure was loaded `RTLD_LOCAL` |
 | E55 | its control: `RTLD_GLOBAL`, same two files, and it resolves |
 | E56 | preload constructors run in REVERSE of the `.preload` order |

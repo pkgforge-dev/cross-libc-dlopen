@@ -710,11 +710,18 @@ static const char *const glfwd_names[GLFWD_COUNT] = {
  * /run/opengl-driver/lib (with the system profile at
  * /run/current-system/sw/lib). sharun names the same two for the bundled
  * runtime, and an access() that misses costs nothing.
+ *
+ * Freedesktop-sdk layouts (GNOME OS / Bluefin) keep Mesa and the GL vendor
+ * libraries under <triplet>/GL/default/lib. That directory is not in
+ * /etc/ld.so.conf, so the host vendor probe and dispatcher lookup need it in
+ * list 3. The vendor JSON under <triplet>/GL/default/share is published in
+ * XDG_DATA_DIRS by sharun, not searched here.
  */
 static const char *const glfwd_host_dirs[] = {
 	"/run/opengl-driver/lib", "/run/current-system/sw/lib",
 	"/usr/lib/" GLFWD_TRIPLET, "/lib/" GLFWD_TRIPLET,
 	"/usr/lib/" GLFWD_TRIPLET "/mesa", "/usr/lib/" GLFWD_TRIPLET "/mesa-egl",
+	"/usr/lib/" GLFWD_TRIPLET "/GL/default/lib",
 	"/usr/lib64", "/lib64", "/usr/lib64/mesa", "/usr/lib64/mesa-egl",
 	"/usr/lib", "/lib", "/usr/lib/mesa", "/usr/lib/mesa-egl",
 	"/usr/local/lib", "/usr/local/lib64",

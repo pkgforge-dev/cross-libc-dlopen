@@ -408,6 +408,24 @@ else
         echo "  E104   SKIPPED - cannot create /run/opengl-driver/lib: not root"
     fi
 
+    # E117b: the freedesktop-sdk GL/default libdir is on the assembled library
+    #        path for the same reason as the NixOS ones: a host whose GPU
+    #        userspace lives only there must be visible to the switched runtime.
+    if mkdir -p "/usr/lib/$TRIPLET/GL/default/lib" 2>/dev/null; then
+        run E117b OK "OK: GL/default/lib on the library path" \
+            env GLD="/usr/lib/$TRIPLET/GL/default/lib" APP="$PWD/app_old" \
+                HOSTD="$PWD/goodhost" sh -c '
+                lp=$(env APPDIR="$APP" ./runtime-select --probe \
+                            --host-dir "$HOSTD" --no-self-test |
+                     sed -n "s/^library-path : //p")
+                case ":$lp:" in
+                    *:"$GLD":*) echo "OK: GL/default/lib on the library path" ;;
+                    *) echo "MISSING: $GLD from $lp" ;;
+                esac'
+    else
+        echo "  E117b  SKIPPED - cannot create /usr/lib/$TRIPLET/GL/default/lib: not root"
+    fi
+
     # ---- the build-time strict-environment option -------------------------
     #
     # APPDIR is a convention this project does not own: an AppImage runtime
@@ -800,6 +818,20 @@ CEOF
             *"cannot open shared object file"*) echo relative-path-not-a-bare-name ;;
             *) echo "unexpected: $out" ;;
         esac'
+
+    # E117c: the host copy is named only by the freedesktop GL/default libdir.
+    #        The loader finds it through an explicit --library-path, which the
+    #        repair cannot see, and the conventional list has to name it.
+    GLD="/usr/lib/$TRIPLET/GL/default/lib"
+    if mkdir -p "$GLD" 2>/dev/null &&
+       cp /work/libnew.so "$GLD/libcldbare-gld.so" 2>/dev/null; then
+        run E117c OK "OK: newlib_answer=99" \
+            env -u LD_LIBRARY_PATH LD_PRELOAD="$PRELOAD" \
+                $LD --library-path "$GLD" ./barename libcldbare-gld.so
+        rm -f "$GLD/libcldbare-gld.so"
+    else
+        echo "  E117c  SKIPPED - cannot create $GLD"
+    fi
 
     rm -rf /work/bare-bundle /work/bare-bundle-lp /work/bare-bundle-sub "$BUNDLE" "$TRANS" \
            /work/bare-broken.so /work/bare-ldpath /work/bare-conf \
@@ -1510,6 +1542,49 @@ if mkdir -p /run/opengl-driver/lib 2>/dev/null &&
 else
     echo "  E105   SKIPPED - cannot write /run/opengl-driver/lib: not root"
 fi
+
+# E117: freedesktop-sdk publishes its GPU userspace under
+#       <triplet>/GL/default/lib and does not name it in /etc/ld.so.conf. The
+#       shim has to find its target there with the conf file still gone.
+GLDLIB="/usr/lib/$TRIPLET/GL/default/lib"
+if mkdir -p "$GLDLIB" 2>/dev/null &&
+   cp libtgt.so "$GLDLIB/libtgt.so" 2>/dev/null; then
+    run E117 OK "target $GLDLIB/libtgt.so" fwd_noenv ./tramp2
+    rm -f "$GLDLIB/libtgt.so"
+else
+    echo "  E117   SKIPPED - cannot write $GLDLIB"
+fi
+
+# E117a: the same directory is a host-vendor marker. A host target outside it
+#        must lose to the bundle when glfwd_host_has_vendor() finds a vendor
+#        library in GL/default/lib. The host target in the standard dir is a
+#        stub returning zero, so choosing it fails the probe.
+cat > tgt_bad.c <<'CEOF'
+__attribute__((visibility("default")))
+long t_ints(long a, long b, long c, long d, long e, long f, long g, long h) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;
+    return 0;
+}
+CEOF
+GLDBUNDLE=/work/cld-gl-default-bundle
+if mkdir -p "$GLDLIB" 2>/dev/null && [ ! -e /usr/lib/libtgt.so ] &&
+   [ -w /usr/lib ]; then
+    gcc -shared -fPIC -O2 tgt_bad.c -o /usr/lib/libtgt.so \
+        -Wl,-soname,libtgt.so 2>"$BERR" || bfail tgt_bad
+    mkdir -p "$GLDBUNDLE/lib"
+    cp libtgt.so "$GLDBUNDLE/lib/libtgt.so"
+    : > "$GLDLIB/libGLX_fake.so.0"
+    run E117a OK "OK: first-call ints=204" \
+        env -u LD_LIBRARY_PATH CROSS_LIBC_DLOPEN_ROOT="$GLDBUNDLE" \
+            LD_PRELOAD="$PWD/tgt-fwd.so" ./tramp2
+    rm -f /usr/lib/libtgt.so "$GLDLIB/libGLX_fake.so.0"
+    rm -rf "$GLDBUNDLE"
+else
+    echo "  E117a  SKIPPED - cannot stage /usr/lib/libtgt.so or /usr/lib/libtgt.so exists"
+fi
+
+rm -f tgt_bad.c
+rmdir -p "$GLDLIB" 2>/dev/null || true
 
 # E75c: a shim with no target must not shadow the providers behind it. The
 #       preload wins the lookup, so with tgt-fwd.so preloaded the binary's

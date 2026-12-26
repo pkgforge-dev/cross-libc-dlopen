@@ -109,6 +109,7 @@ static const char *rs_runtime_set[] = {
 
 static const char *rs_host_libdirs[] = {
 	"/lib/" RS_TRIPLET, "/usr/lib/" RS_TRIPLET,
+	"/usr/lib/" RS_TRIPLET "/GL/default/lib",
 	"/lib64", "/usr/lib64", "/lib", "/usr/lib",
 	NULL
 };
