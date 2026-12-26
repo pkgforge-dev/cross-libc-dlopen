@@ -16,7 +16,8 @@ When something fails, report **which rung caught it**.
    `gl-fwd.so` rather than `cross-libc-dlopen.so`.
    `python3 tools/plugin_boundaries.py $APPDIR --verbose` lists every bundled
    loader and what it looks for; `ls /usr/lib/libGLX_*.so.0
-   /usr/lib/*/libGLX_*.so.0` answers it for GL in one command.
+   /usr/lib/*/libGLX_*.so.0 /usr/lib/*/GL/default/lib/libGLX_*.so.0` answers
+   it for GL in one command.
 
    ⚠ **With the shim loaded, `CROSS_LIBC_DLOPEN_DEBUG=1` says nothing until the
    first GL CALL**, because that is when the host stack loads. Read the lines
