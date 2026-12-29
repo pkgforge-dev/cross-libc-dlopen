@@ -17,8 +17,9 @@ is end to end. Tier 4 checks invariants. Tier 5 needs hardware.
 | T0.7 | tail-merge guard | **PASS.** Refuses a range containing another live reference, allows a clear one |
 | T0.8 | malformed-input fuzz | **PASS.** Every truncation and bit flip refused or bounded |
 | T0.9 | which candidates `ld.so` itself skips | **PASS.** Another ELF class, byte order or machine is skipped; a directory, a short file and a non-ELF file are not, because the loader stops on those |
+| T0.10 | musl-edge tag separation | **PASS.** A stripped version table is not read as a `DT_NEEDED` name; a dropped musl edge still is |
 
-T0.4, T0.5, T0.7, T0.8 and T0.9 run against the **real implementation**:
+T0.4, T0.5, T0.7, T0.8, T0.9 and T0.10 run against the **real implementation**:
 `tests/elf-selftest.c` includes `cross-libc-dlopen.c` rather than modelling it,
 because a Tier-0 test that models the C can pass while the shipped code is
 wrong.
