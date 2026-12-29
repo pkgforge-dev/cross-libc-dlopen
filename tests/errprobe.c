@@ -18,43 +18,45 @@
  */
 typedef __SIZE_TYPE__ size_t;
 
-#define ERRPROBE_ENOENT 2
+#define ERRPROBE_ENOENT  2
+#define ERRPROBE_UNKNOWN 4095
 
 #ifdef ERRPROBE_POSIX
-extern int strerror_r(int, char *, size_t);
-
-int probe_strerror(void) {
-	char buf[128] = "";
-	if (strerror_r(ERRPROBE_ENOENT, buf, sizeof(buf)) != 0)
-		return 1;
-	return buf[0] ? 0 : 2;
-}
+typedef int strerror_r_t(int, char *, size_t);
+#define WRONG_VARIANT(ret) ((ret) != 0)
+#define MESSAGE(ret, buf)  (buf)
 #else
-extern char *strerror_r(int, char *, size_t);
+typedef char *strerror_r_t(int, char *, size_t);
+#define WRONG_VARIANT(ret) (!(ret))
+#define MESSAGE(ret, buf)  (ret)
+#endif
 
-int probe_strerror(void) {
-	char buf[128] = "";
-	const char *msg = strerror_r(ERRPROBE_ENOENT, buf, sizeof(buf));
-	if (!msg)
-		return 1;
-	return msg[0] ? 0 : 2;
+extern strerror_r_t strerror_r;
+extern void *dlsym(void *, const char *);
+
+#define PROBE(fn, errnum) do {                                 \
+	char buf[128] = "";                                    \
+	__typeof__((fn)(0, buf, 0)) ret = (fn)(errnum, buf, sizeof(buf)); \
+	if (WRONG_VARIANT(ret))                                \
+		return 1;                                      \
+	return MESSAGE(ret, buf)[0] ? 0 : 2;                   \
+} while (0)
+
+int probe_strerror(void) { PROBE(strerror_r, ERRPROBE_ENOENT); }
+
+/* musl reports success for a number it has no message for; glibc's POSIX
+ * variant reports EINVAL. */
+int probe_strerror_unknown(void) { PROBE(strerror_r, ERRPROBE_UNKNOWN); }
+
+/* A dlsym caller names no version, and still means its own libc's variant. */
+int probe_strerror_dlsym(void) {
+	strerror_r_t *fn = (strerror_r_t *)dlsym((void *)0, "strerror_r");
+	if (!fn)
+		return 3;
+	PROBE(fn, ERRPROBE_ENOENT);
 }
 
 #ifdef ERRPROBE_NEW
 extern size_t strlcpy(char *, const char *, size_t);
 size_t probe_needs_new_glibc(char *d, const char *s, size_t n) { return strlcpy(d, s, n); }
-#else
-extern void *dlsym(void *, const char *);
-
-/* A dlsym caller names no version either, and expects what glibc documents. */
-int probe_strerror_dlsym(void) {
-	char buf[128] = "";
-	char *(*fn)(int, char *, size_t) =
-		(char *(*)(int, char *, size_t))dlsym((void *)0, "strerror_r");
-	const char *msg = fn ? fn(ERRPROBE_ENOENT, buf, sizeof(buf)) : (void *)0;
-	if (!msg)
-		return 1;
-	return msg[0] ? 0 : 2;
-}
-#endif
 #endif

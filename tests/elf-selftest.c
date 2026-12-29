@@ -279,9 +279,7 @@ static void test_fuzz(const char *path) {
 				if (e.dynsym_num <= e.size / sizeof(ElfW(Sym)) &&
 				    (!e.strtab || (size_t)(e.strtab - e.map) + e.strsz <= e.size)) {
 					survived++;
-					/* dry run, both kinds of object: must not crash */
-					cld_apply_renames(&e, 1, 1);
-					cld_apply_renames(&e, 0, 1);
+					cld_apply_renames(&e, 1);   /* dry run: must not crash */
 				}
 				cld_free_elf(&e);
 			} else {
@@ -307,8 +305,7 @@ static void test_fuzz(const char *path) {
 				attempts++;
 				if (cld_parse_elf(&e, tmp)) {
 					if (e.dynsym_num <= e.size / sizeof(ElfW(Sym))) {
-						cld_apply_renames(&e, 1, 1);
-						cld_apply_renames(&e, 0, 1);
+						cld_apply_renames(&e, 1);
 						cld_strip_versions(&e);
 						survived++;
 					} else {

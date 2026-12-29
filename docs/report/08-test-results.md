@@ -25,9 +25,9 @@ wrong.
 
 ### Tier 1, the evidence table
 
-`sh scripts/run-evidence.sh` reports **103/103 predictions held on x86-64**
-and **99/99 on aarch64**, the second on CI's native runner. Both totals were
-measured at the change that added E118 through E118f. The cases counted there
+`sh scripts/run-evidence.sh` reports **107/107 predictions held on x86-64**.
+The aarch64 total is **99/99**, on CI's native runner, before E118 was split
+into its present cases. The cases counted there
 include E104, E105 and E106, the cases for the NixOS host directories, E107, E108 and E109, the cases for Fedora's RPM
 Fusion VA directories, E111 through E114b, the set that keeps
 `libcrypt.so.1` on the bundle-only list and off the host one, E115, E115a and
@@ -37,7 +37,7 @@ lookup walks, the five shapes in which a bundle copy must win, the musl object
 whose missing file is its own libc edge, the transitive shape #67 reported,
 the missing dependency only the musl edge may unlock, the relative path that is
 not a bare name, E117 through E117c, the freedesktop-sdk `GL/default/lib`
-host paths, and E118 through E118f, the two return types of `strerror_r`.
+host paths, and E118 through E118j, the two return types of `strerror_r`.
 `experiments/run.ps1` drives the same three stage scripts for a machine with
 PowerShell and no POSIX shell.
 
@@ -98,13 +98,17 @@ objects small enough that the mechanism is the only thing being measured:
 | E117a | a vendor marker in `<triplet>/GL/default/lib` makes the shim choose the bundle over a bad host target |
 | E117b | the switched runtime's `--library-path` carries `<triplet>/GL/default/lib` |
 | E117c | a bare-SONAME repair finds the host file in `<triplet>/GL/default/lib` |
-| E118 | a musl-built object loaded through the preload reaches a `strerror_r` that returns `int` |
-| E118a | the trap: with nothing of this project loaded, an unversioned caller of the same shape gets glibc's `char *` and reads it as a failure |
-| E118b | the fix for E118a's file with the preload merely present and the feature off |
-| E118c | a versioned `strerror_r` reference still gets glibc's own definition |
-| E118d | `dlsym(RTLD_DEFAULT, "strerror_r")` does too |
-| E118e | a glibc-built object whose version tags were stripped still gets the `char *` definition, through the rename |
-| E118f | its control: with `CROSS_LIBC_DLOPEN_NORENAME=1` the same object reaches the POSIX one |
+| E118 | a musl-built object the preload rewrote reaches a `strerror_r` that returns `int` |
+| E118a | the trap: `ld.so` loads the same object by itself, nothing of this project is present, and the caller reads glibc's `char *` as a failure |
+| E118b | the fix for E118a's load with the feature off, so no object is parsed and only the preload's definition can answer |
+| E118c | the same for an object whose libc edge is spelled `libc.so`, as a stock musl build spells it |
+| E118d | a musl-built object that reaches the function through `dlsym` |
+| E118e | an error number with no message is success to a musl-built caller, as it is in musl |
+| E118f | a glibc-built object with a versioned `strerror_r` reference keeps the `char *` |
+| E118g | so does one that asks `dlsym` |
+| E118h | so does one whose version tags the preload stripped |
+| E118i | so does one that arrived with no version tags, loaded by path |
+| E118j | and the same object loaded by bare soname, which the preload never parses |
 | E54 | a plugin's undeclared import cannot see its loader's closure when that closure was loaded `RTLD_LOCAL` |
 | E55 | its control: `RTLD_GLOBAL`, same two files, and it resolves |
 | E56 | preload constructors run in REVERSE of the `.preload` order |

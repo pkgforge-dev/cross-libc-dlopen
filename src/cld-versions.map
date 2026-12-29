@@ -1,7 +1,6 @@
-/* strerror_r is the one definition here that must reach some callers and not
- * others. src/version-compat.c says why, and why this node must stay the only
- * one in the file. Every other export keeps the base version. */
-CLD_POSIX {
+/* A version of this project's own keeps strerror_r away from every reference
+ * that names a GLIBC_ one. src/version-compat.c says why that matters. Every
+ * other export keeps the base version. */
+CLD_COMPAT {
 	global: strerror_r;
-	local:  cld_posix_strerror_r;
 };

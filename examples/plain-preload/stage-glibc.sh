@@ -8,7 +8,7 @@ apt-get install -y -qq --no-install-recommends gcc libc6-dev make python3 binuti
 	>/dev/null 2>&1
 
 mkdir -p /build/src /build/inventories /build/tools
-cp /repo/src/*.c /repo/src/*.h /repo/src/Makefile /build/src/
+cp /repo/src/*.c /repo/src/*.h /repo/src/*.map /repo/src/Makefile /build/src/
 cp /repo/inventories/* /build/inventories/ 2>/dev/null || true
 cp /repo/tools/* /build/tools/ 2>/dev/null || true
 cd /build/src && make cross-libc-dlopen.so >/dev/null

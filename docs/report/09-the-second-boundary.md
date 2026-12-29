@@ -362,8 +362,8 @@ Totals with this section in: **40/40 on the musl host** with five named skips,
 and ubuntu:16.04 with nineteen named skips, **7/7** on the gtk4 stage, and
 **53/53** in the container suite on x86-64, and **50/50** on aarch64 with the
 three skips named in section 8, at the measurement this section records; the
-totals for the tree as it ships are **103/103** on x86-64 and **99/99** on
-aarch64, in section 8.
+totals for the tree as it ships are **107/107** on x86-64, and **99/99** on
+aarch64 before E118 was split into its present cases, in section 8.
 
 ### 9.8 What the shim does not do, stated as a number
 
@@ -1637,21 +1637,27 @@ It needs one missing file to happen, here `/etc/glib-2.0/settings`.
 its own search path and nothing refused it, so the preload passed it through and
 never parsed it. The definition has to be in the global lookup scope.
 
-⛔ **A plain definition there breaks the bundle.** `libfontconfig.so.1` in the
-same process references `strerror_r@GLIBC_2.2.5` and wants the pointer, and a
-preload's unversioned definition satisfies a versioned reference. So
-`src/version-compat.c` exports `strerror_r@CLD_POSIX`, a non-default version at
-index 2. An unversioned relocation binds to it, a reference naming a `GLIBC_`
-version does not, and `dlsym` skips hidden versions. That is the lookup rule of
-section 6.2 working for this project instead of against it.
+⛔ **A definition there that always answers the musl way breaks glibc callers.**
+`libfontconfig.so.1` in the same process wants the pointer. Its reference names
+`GLIBC_2.2.5`, so giving this project's definition a version of its own,
+`strerror_r@@CLD_COMPAT`, keeps it away. That is not enough by itself: a
+glibc-built object can carry no version tags at all, as the WSL vendor libraries
+of section 7.2 do, and its reference then looks the same as musl's.
 
-A glibc-built object whose tags were stripped is unversioned as well. The rename
-table points its `strerror_r` at `trerror_r`, which forwards to glibc's own.
+So the caller decides. `strerror_r` in `src/version-compat.c` finds the object
+its return address lies in and looks for a musl libc edge among that object's
+dynamic entries. A musl-built caller gets the `int`. Every other caller gets
+glibc's own `__strerror_r`, including one the lookup cannot identify. The
+question is asked at the call, so it does not matter how the object was loaded.
+A number with no message returns zero to a musl-built caller, as musl does. The
+text is still glibc's: `Unknown error 4095` where musl says
+`No error information`.
+[`../limits.md`](../limits.md) has the call shape it cannot see.
 
-E118 through E118f measure each caller. Against the unmodified source the suite
-reports 100 matched and 3 mismatched: E118, E118b, and E118f, which is the
-control for a rename that source does not have. With the change it reports 103
-matched and 0 mismatched on x86-64, and 99 and 0 on aarch64, in section 8.
+E118 through E118j measure each caller.
+Against the unmodified source the suite reports 102 matched and 5 mismatched,
+and the five are the musl callers: E118, and E118b through E118e. With the
+change it reports 107 matched and 0 mismatched on x86-64, in section 8.
 
 ---
 

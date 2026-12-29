@@ -1,4 +1,4 @@
-/* The one thing version-compat.c needs from cross-libc-dlopen.c.
+/* What version-compat.c needs from cross-libc-dlopen.c.
  *
  * They are separate translation units linked into the same cross-libc-dlopen.so.
  * ELF parsing lives in cross-libc-dlopen.c and stays there, because a second ELF reader
@@ -26,5 +26,10 @@
  */
 __attribute__((visibility("hidden")))
 int cld_default_version_of(const char *sym, char *out, size_t outsz);
+
+/* Does the loaded object containing `addr` link against musl's libc? 0 when it
+ * does not, and when it cannot be told. Allocates nothing. */
+__attribute__((visibility("hidden")))
+int cld_is_musl_built(const void *addr);
 
 #endif /* CLD_SYMVER_H */

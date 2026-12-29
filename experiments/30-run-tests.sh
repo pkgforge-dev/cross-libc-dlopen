@@ -875,8 +875,7 @@ CEOF
             sort -u
     }
     { printf '%s\n' dlopen cross_libc_dlopen_init_now
-      sed -n -e 's/^VC_VISIBLE .*[ *]\([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p' \
-          -e 's/^__asm__("\.symver [a-z_]*, \([a-z_]*\)@CLD_POSIX.*/\1/p' \
+      sed -n 's/^VC_VISIBLE .*[ *]\([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p' \
           /repo/src/version-compat.c
     } | sort -u > /work/e102-exempt
     { defined_names /work/cross-libc-dlopen.so
@@ -1145,37 +1144,60 @@ CEOF
 
     # ---- strerror_r: the same name with a different return type -----------
     #
-    # Each probe returns 0 when the reference reached the variant its caller was
-    # compiled against and 1 when it reached the other. tests/errprobe.c.
+    # Each probe returns 0 when it reached the variant its caller was compiled
+    # against and 1 when it reached the other. tests/errprobe.c.
     #
-    # E118:  a musl-built object, loaded through the preload.
-    # E118a: the trap with nothing of this project loaded, and E118b the same
-    #        file with only the preload's definitions in scope.
-    # E118c, E118d: the callers a process-wide definition would break, a
-    #        versioned reference and dlsym. They hold on a tree without the
-    #        feature as well: they are here to refuse the obvious wrong fix.
-    # E118e: a glibc-built object the preload had to strip, so its reference is
-    #        as unversioned as musl's. E118f turns the rename off and must
-    #        reach the wrong variant, or E118e is not measuring the rename.
-    gcc -shared -fPIC -O2 -DERRPROBE_POSIX /repo/tests/errprobe.c \
-        -o errposix.so 2>"$BERR" || bfail errposix
-    python3 strip_ver.py errposix.so errposix_s.so
+    # The musl callers. /work/errmusl holds empty stand-ins for musl's libc, so
+    # that ld.so can satisfy the edge by itself the way it does on a musl host.
+    # E118:  loaded by path, so the preload rewrote it and dropped the edge.
+    # E118a: the trap, with nothing of this project loaded, and E118b the same
+    #        load with the preload present. The feature is OFF there, so nothing
+    #        parses the object, which is what a bare soname gets on Alpine.
+    # E118c: the same, with the edge spelled libc.so as a stock musl build does.
+    # E118d, E118e: through dlsym, and a number neither libc has a message for.
+    #
+    # The glibc callers, which must keep the char * whatever tags they carry.
+    # E118f, E118g: a versioned reference, and dlsym.
+    # E118h: an object the preload had to strip.
+    # E118i, E118j: an object that arrived with no version tags, by path and by
+    #        bare soname.
+    mkdir -p errmusl errlink
+    echo 'void errmusl_stand_in(void) {}' > errstub.c
+    _musl=$(readelf -dW liberrmusl.so | sed -n 's/.*NEEDED.*\[\(libc\.musl[^]]*\)\].*/\1/p')
+    gcc -shared -fPIC errstub.c -Wl,-soname,"$_musl" -o "errmusl/$_musl" 2>"$BERR" || bfail errmusl
+    gcc -shared -fPIC errstub.c -Wl,-soname,libc.so -o errmusl/libc.so 2>"$BERR" || bfail errmusl-libc.so
+    cp liberrmusl.so errmusl/liberrbare.so
+    gcc -shared -fPIC -O2 -nostdlib -DERRPROBE_POSIX /repo/tests/errprobe.c \
+        -Wl,--no-as-needed errmusl/libc.so -o errmusl/liberrstock.so 2>"$BERR" || bfail errstock
     gcc -shared -fPIC -O2 /repo/tests/errprobe.c -o errgnu.so -ldl 2>"$BERR" || bfail errgnu
+    python3 strip_ver.py errgnu.so errgnu_s.so
+    cp errgnu_s.so errlink/liberrgnu.so
+
     run E118 OK "probe_strerror()=0" \
         env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/liberrmusl.so probe_strerror
-    run E118a OK "probe_strerror()=1" ./loader /work/errposix_s.so probe_strerror
+    run E118a OK "probe_strerror()=1" \
+        env LD_LIBRARY_PATH=/work/errmusl ./loader liberrbare.so probe_strerror
     run E118b OK "probe_strerror()=0" \
-        env CROSS_LIBC_DLOPEN=0 LD_PRELOAD=/work/cross-libc-dlopen.so \
-            ./loader /work/errposix_s.so probe_strerror
+        env CROSS_LIBC_DLOPEN=0 LD_LIBRARY_PATH=/work/errmusl \
+            LD_PRELOAD=/work/cross-libc-dlopen.so ./loader liberrbare.so probe_strerror
     run E118c OK "probe_strerror()=0" \
-        env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/errgnu.so probe_strerror
+        env CROSS_LIBC_DLOPEN=0 LD_LIBRARY_PATH=/work/errmusl \
+            LD_PRELOAD=/work/cross-libc-dlopen.so ./loader liberrstock.so probe_strerror
     run E118d OK "probe_strerror_dlsym()=0" \
+        env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/liberrmusl.so probe_strerror_dlsym
+    run E118e OK "probe_strerror_unknown()=0" \
+        env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/liberrmusl.so probe_strerror_unknown
+    run E118f OK "probe_strerror()=0" \
+        env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/errgnu.so probe_strerror
+    run E118g OK "probe_strerror_dlsym()=0" \
         env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/errgnu.so probe_strerror_dlsym
-    run E118e OK "probe_strerror()=0" \
+    run E118h OK "probe_strerror()=0" \
         env LD_PRELOAD="$PRELOAD" ./loader /work/liberrnew.so probe_strerror
-    run E118f OK "probe_strerror()=1" \
-        env CROSS_LIBC_DLOPEN_NORENAME=1 LD_PRELOAD="$PRELOAD" \
-            ./loader /work/liberrnew.so probe_strerror
+    run E118i OK "probe_strerror()=0" \
+        env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/errgnu_s.so probe_strerror
+    run E118j OK "probe_strerror()=0" \
+        env LD_LIBRARY_PATH=/work/errlink LD_PRELOAD=/work/cross-libc-dlopen.so \
+            ./loader liberrgnu.so probe_strerror
 
     # ---- I. the failure report says the right thing ----------------------
     #
