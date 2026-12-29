@@ -1,8 +1,9 @@
 /* Tier-0 tests for the ELF rewriting in src/cross-libc-dlopen.c.
  *
  * Covers T0.4 (round-trip), T0.5 (idempotence), T0.7 (tail-merge
- * guard), T0.8 (malformed-input fuzz) and T0.9 (which candidates the loader
- * itself skips, which is the arch rule the bare-name walk follows).
+ * guard), T0.8 (malformed-input fuzz), T0.9 (which candidates the loader
+ * itself skips, which is the arch rule the bare-name walk follows) and T0.10
+ * (a dropped musl edge is tagged apart from a stripped version table).
  *
  * It #includes the implementation rather than reimplementing the predicates,
  * because a Tier-0 test that models the C instead of running it can pass while
@@ -325,6 +326,61 @@ static void test_fuzz(const char *path) {
 	free(buf);
 }
 
+/* ------------------------------------------- T0.10 musl edge tag separation */
+static size_t pool_offset(const char *pool, size_t len, const char *want) {
+	for (size_t i = 1; i < len; i++)
+		if (strcmp(pool + i, want) == 0)
+			return i;
+	return 0;
+}
+
+static void test_musl_edge_tags(void) {
+	static const char pool[] =
+		"\0libc.so.6\0libc.musl-x86_64.so.1\0libc.so\0note.musl\0";
+	ElfW(Dyn) dyn[2];
+	size_t n = sizeof pool;
+	size_t libc6 = pool_offset(pool, n, "libc.so.6");
+	size_t musl = pool_offset(pool, n, "libc.musl-x86_64.so.1");
+	size_t libc = pool_offset(pool, n, "libc.so");
+	size_t note = pool_offset(pool, n, "note.musl");
+
+	memset(dyn, 0, sizeof dyn);
+	dyn[0].d_tag = DT_NEEDED;
+	dyn[0].d_un.d_val = libc6;
+	CK("T0.10 a glibc DT_NEEDED is not musl-built",
+	   cld_dyn_is_musl_built(dyn, pool, n) == 0);
+
+	memset(dyn, 0, sizeof dyn);
+	dyn[0].d_tag = CLD_NEUTRAL_TAG;
+	dyn[0].d_un.d_val = musl;
+	CK("T0.10 a stripped version table is not a musl DT_NEEDED",
+	   cld_dyn_is_musl_built(dyn, pool, n) == 0);
+
+	memset(dyn, 0, sizeof dyn);
+	dyn[0].d_tag = CLD_MUSL_EDGE_TAG;
+	dyn[0].d_un.d_val = musl;
+	CK("T0.10 a dropped musl edge is still detected",
+	   cld_dyn_is_musl_built(dyn, pool, n) == 1);
+
+	memset(dyn, 0, sizeof dyn);
+	dyn[0].d_tag = DT_NEEDED;
+	dyn[0].d_un.d_val = libc;
+	CK("T0.10 a stock musl libc.so edge is detected",
+	   cld_dyn_is_musl_built(dyn, pool, n) == 1);
+
+	memset(dyn, 0, sizeof dyn);
+	dyn[0].d_tag = DT_NEEDED;
+	dyn[0].d_un.d_val = note;
+	CK("T0.10 a .musl substring in a DT_NEEDED is detected",
+	   cld_dyn_is_musl_built(dyn, pool, n) == 1);
+
+	memset(dyn, 0, sizeof dyn);
+	dyn[0].d_tag = DT_NEEDED;
+	dyn[0].d_un.d_val = note;
+	CK("T0.10 an unterminated name inside DT_STRSZ is refused",
+	   cld_dyn_is_musl_built(dyn, pool, note + 5) == 0);
+}
+
 int main(int argc, char **argv) {
 	const char *path = argc > 1 ? argv[1] : "/lib/x86_64-linux-gnu/libz.so.1";
 
@@ -333,6 +389,7 @@ int main(int argc, char **argv) {
 	test_tail_merge_guard(path);
 	test_fuzz(path);
 	test_candidate_walk(path);
+	test_musl_edge_tags();
 
 	printf("\n%s (%d failures)\n",
 	       fails ? "ELF SELFTEST FAILED" : "ELF SELFTEST PASSED", fails);

@@ -61,6 +61,9 @@ int newlib_answer(void){
 CEOF
 gcc -shared -fPIC -O2 -Wl,-z,now newlib.c -o libnew.so
 
+# A strerror_r caller the preload has to strip, for E118h.
+gcc -shared -fPIC -O2 -DERRPROBE_NEW /repo/tests/errprobe.c -o liberrnew.so
+
 cat > thr.c <<'CEOF'
 #include <pthread.h>
 static void *w(void *a){ return a; }

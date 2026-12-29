@@ -362,9 +362,8 @@ Totals with this section in: **40/40 on the musl host** with five named skips,
 and ubuntu:16.04 with nineteen named skips, **7/7** on the gtk4 stage, and
 **53/53** in the container suite on x86-64, and **50/50** on aarch64 with the
 three skips named in section 8, at the measurement this section records; the
-totals for the tree as it ships are **96/96** on x86-64; aarch64 was not rerun
-after E117 through E117c were added and its last measured total is **88/88**,
-in section 8.
+totals for the tree as it ships are **107/107** on x86-64 and **103/103** on
+aarch64, in section 8.
 
 ### 9.8 What the shim does not do, stated as a number
 
@@ -1620,6 +1619,46 @@ E117b the assembled runtime library path, and E117c a bare-SONAME repair (the
 VA probe uses the same `cld_host_libdirs` array). Against the unmodified source
 the suite reports 92 matched and 4 mismatched, all four new cases; with the
 change it reports 96 matched and 0 mismatched on x86-64, in section 8.
+
+### 9.25 `strerror_r` has one name and two return types
+
+[soarpkgs issue #1187](https://github.com/pkgforge/soarpkgs/issues/1187) is an
+FFDec AppImage whose bundled JVM died with SIGSEGV on Alpine edge. AWT opens
+`libgio-2.0.so.0` to read the desktop scale, the bundle carries none, and the
+host's musl-built GLib 2.90.0 answered.
+
+musl's `strerror_r` returns `int`. glibc's returns `char *`, and glibc spells
+the POSIX one `__xpg_strerror_r`. GLib's `g_strerror()` tested the pointer as an
+error number and returned NULL, `g_error_new_literal()` refused the NULL
+message, and `libgio` read `error->message` through the GError it did not get.
+It needs one missing file to happen, here `/etc/glib-2.0/settings`.
+
+⚠ **Rewriting the object cannot fix this one.** `ld.so` found the bare soname on
+its own search path and nothing refused it, so the preload passed it through and
+never parsed it. The definition has to be in the global lookup scope.
+
+⛔ **A definition there that always answers the musl way breaks glibc callers.**
+`libfontconfig.so.1` in the same process wants the pointer. Its reference names
+`GLIBC_2.2.5`, so giving this project's definition a version of its own,
+`strerror_r@@CLD_COMPAT`, keeps it away. That is not enough by itself: a
+glibc-built object can carry no version tags at all, as the WSL vendor libraries
+of section 7.2 do, and its reference then looks the same as musl's.
+
+So the caller decides. `strerror_r` in `src/version-compat.c` finds the object
+its return address lies in and looks for a musl libc edge among that object's
+dynamic entries. A musl-built caller gets the `int`. Every other caller gets
+glibc's own `__strerror_r`, including one the lookup cannot identify. The
+question is asked at the call, so it does not matter how the object was loaded.
+A number with no message returns zero to a musl-built caller, as musl does. The
+text is still glibc's: `Unknown error 4095` where musl says
+`No error information`.
+[`../limits.md`](../limits.md) has the call shape it cannot see.
+
+E118 through E118j measure each caller.
+Against the unmodified source the suite reports 102 matched and 5 mismatched,
+and the five are the musl callers: E118, and E118b through E118e. With the
+change it reports 107 matched and 0 mismatched on x86-64, and 103 and 0 on
+aarch64, in section 8.
 
 ---
 

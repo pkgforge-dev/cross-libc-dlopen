@@ -17,6 +17,7 @@ int probe_answer(void){ return 42; }
 CEOF
 
 gcc -shared -fPIC -O2 -Wl,-z,now probe.c -o libprobe.so
+gcc -shared -fPIC -O2 -DERRPROBE_POSIX /repo/tests/errprobe.c -o liberrmusl.so
 
 echo "== stage 1: Alpine-built probe =="
 echo -n "   NEEDED   : "; readelf -dW libprobe.so | grep -oE '\[libc[^]]*\]' | tr -d '[]'

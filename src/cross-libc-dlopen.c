@@ -69,6 +69,9 @@ static int cross_libc_dlopen_debug_enabled(void) {
 
 // unknown dynamic tags are ignored by ld.so
 #define CLD_NEUTRAL_TAG 0x414e594c /* 'ANYL' */
+// a dropped musl DT_NEEDED carries a .dynstr offset, while a stripped version
+// table keeps an address or count, so the two need distinct tags
+#define CLD_MUSL_EDGE_TAG 0x414e594d // 'ANYM'
 
 // prefix for the rewritten images emitted next to XDG_RUNTIME_DIR
 #define CLD_TMP_PREFIX ".cross-libc-dlopen-"
@@ -1885,6 +1888,56 @@ static int cld_is_musl_libc(const char *name) {
 	return strstr(name, ".musl") != NULL || strstr(name, "ld-musl") != NULL;
 }
 
+// Does this dynamic table carry a musl libc edge? A dropped edge carries
+// CLD_MUSL_EDGE_TAG, while a stripped version table carries CLD_NEUTRAL_TAG
+// with an address or count rather than a string offset, and is not read here.
+static int cld_dyn_is_musl_built(const ElfW(Dyn) *dyn, const char *strtab, size_t strsz) {
+	if (!strtab || !strsz)
+		return 0;
+	for (const ElfW(Dyn) *d = dyn; d->d_tag != DT_NULL; d++) {
+		if ((d->d_tag != DT_NEEDED && d->d_tag != CLD_MUSL_EDGE_TAG) ||
+		    d->d_un.d_val >= strsz)
+			continue;
+		size_t off = (size_t)d->d_un.d_val;
+		const char *name = strtab + off;
+		if (!memchr(name, '\0', strsz - off))
+			continue;
+		if (cld_is_musl_libc(name) || strcmp(name, "libc.so") == 0)
+			return 1;
+	}
+	return 0;
+}
+
+// Read from memory, not from the file: the answer is wanted for objects ld.so
+// loaded by itself, and dladdr1() names those without a parse. A copy this
+// file rewrote still answers, because dropping the edge retags the entry
+// CLD_MUSL_EDGE_TAG and leaves its string offset in place.
+//
+// A stock musl build spells the edge libc.so. On glibc that name is a linker
+// script and never a soname.
+__attribute__((visibility("hidden")))
+int cld_is_musl_built(const void *addr) {
+	Dl_info info;
+	struct link_map *lm = NULL;
+	if (!dladdr1(addr, &info, (void **)&lm, RTLD_DL_LINKMAP) || !lm || !lm->l_ld)
+		return 0;
+
+	const char *strtab = NULL;
+	size_t strsz = 0;
+	for (const ElfW(Dyn) *d = lm->l_ld; d->d_tag != DT_NULL; d++) {
+		if (d->d_tag == DT_STRTAB)
+			strtab = (const char *)d->d_un.d_ptr;
+		else if (d->d_tag == DT_STRSZ)
+			strsz = d->d_un.d_val;
+	}
+	if (!strtab)
+		return 0;
+	// ld.so relocates this entry in place only where .dynamic is writable
+	if ((ElfW(Addr))strtab < lm->l_addr)
+		strtab += lm->l_addr;
+	return cld_dyn_is_musl_built(lm->l_ld, strtab, strsz);
+}
+
 static int cld_is_core_library(const char *path) {
 	const char *basename = strrchr(path, '/');
 	basename = basename ? basename + 1 : path;
@@ -2087,9 +2140,10 @@ static void *cld_load(dlopen_func_t dlopen_orig, const char *canon, int flags, i
 		if (!strip_disabled)
 			cld_strip_versions(&e);
 		// drop the edges that would pull musl libc in, every import the
-		// guest owns binds to our libc by name instead
+		// guest owns binds to our libc by name instead. The edge keeps its
+		// string offset under CLD_MUSL_EDGE_TAG for cld_is_musl_built().
 		for (size_t i = 0; i < drop_count; i++)
-			e.dyn[drop_idx[i]].d_tag = CLD_NEUTRAL_TAG;
+			e.dyn[drop_idx[i]].d_tag = CLD_MUSL_EDGE_TAG;
 		// rename the handful of musl spellings that differ only cosmetically
 		// from ours, so a WEAK import does not silently resolve to 0
 		cld_apply_renames(&e, dry_run);

@@ -17,19 +17,18 @@ is end to end. Tier 4 checks invariants. Tier 5 needs hardware.
 | T0.7 | tail-merge guard | **PASS.** Refuses a range containing another live reference, allows a clear one |
 | T0.8 | malformed-input fuzz | **PASS.** Every truncation and bit flip refused or bounded |
 | T0.9 | which candidates `ld.so` itself skips | **PASS.** Another ELF class, byte order or machine is skipped; a directory, a short file and a non-ELF file are not, because the loader stops on those |
+| T0.10 | musl-edge tag separation | **PASS.** A stripped version table is not read as a `DT_NEEDED` name; a dropped musl edge still is |
 
-T0.4, T0.5, T0.7, T0.8 and T0.9 run against the **real implementation**:
+T0.4, T0.5, T0.7, T0.8, T0.9 and T0.10 run against the **real implementation**:
 `tests/elf-selftest.c` includes `cross-libc-dlopen.c` rather than modelling it,
 because a Tier-0 test that models the C can pass while the shipped code is
 wrong.
 
 ### Tier 1, the evidence table
 
-`sh scripts/run-evidence.sh` reports **96/96 predictions held on x86-64**.
-The aarch64 row was not rerun after E117 through E117c were added; its last
-measured total is **88/88**, from the tree before those cases. The x86-64
-total was measured at the change that added E104, E105 and E106, the cases for
-the NixOS host directories, E107, E108 and E109, the cases for Fedora's RPM
+`sh scripts/run-evidence.sh` reports **107/107 predictions held on x86-64**
+and **103/103 on aarch64**, the second on CI's native runner. The cases counted
+include E104, E105 and E106, the cases for the NixOS host directories, E107, E108 and E109, the cases for Fedora's RPM
 Fusion VA directories, E111 through E114b, the set that keeps
 `libcrypt.so.1` on the bundle-only list and off the host one, E115, E115a and
 E115b, the set that keeps the forwarders from allocating on their first call,
@@ -37,8 +36,8 @@ E116 through E116k, the bare-SONAME case, its control, the three branches its
 lookup walks, the five shapes in which a bundle copy must win, the musl object
 whose missing file is its own libc edge, the transitive shape #67 reported,
 the missing dependency only the musl edge may unlock, the relative path that is
-not a bare name, and E117 through E117c, the freedesktop-sdk `GL/default/lib`
-host paths.
+not a bare name, E117 through E117c, the freedesktop-sdk `GL/default/lib`
+host paths, and E118 through E118j, the two return types of `strerror_r`.
 `experiments/run.ps1` drives the same three stage scripts for a machine with
 PowerShell and no POSIX shell.
 
@@ -99,6 +98,17 @@ objects small enough that the mechanism is the only thing being measured:
 | E117a | a vendor marker in `<triplet>/GL/default/lib` makes the shim choose the bundle over a bad host target |
 | E117b | the switched runtime's `--library-path` carries `<triplet>/GL/default/lib` |
 | E117c | a bare-SONAME repair finds the host file in `<triplet>/GL/default/lib` |
+| E118 | a musl-built object the preload rewrote reaches a `strerror_r` that returns `int` |
+| E118a | the trap: `ld.so` loads the same object by itself, nothing of this project is present, and the caller reads glibc's `char *` as a failure |
+| E118b | the fix for E118a's load with the feature off, so no object is parsed and only the preload's definition can answer |
+| E118c | the same for an object whose libc edge is spelled `libc.so`, as a stock musl build spells it |
+| E118d | a musl-built object that reaches the function through `dlsym` |
+| E118e | an error number with no message is success to a musl-built caller, as it is in musl |
+| E118f | a glibc-built object with a versioned `strerror_r` reference keeps the `char *` |
+| E118g | so does one that asks `dlsym` |
+| E118h | so does one whose version tags the preload stripped |
+| E118i | so does one that arrived with no version tags, loaded by path |
+| E118j | and the same object loaded by bare soname, which the preload never parses |
 | E54 | a plugin's undeclared import cannot see its loader's closure when that closure was loaded `RTLD_LOCAL` |
 | E55 | its control: `RTLD_GLOBAL`, same two files, and it resolves |
 | E56 | preload constructors run in REVERSE of the `.preload` order |

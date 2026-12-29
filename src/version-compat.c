@@ -71,6 +71,7 @@
 
 #include <aio.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <ftw.h>
 #include <glob.h>
 #include <pthread.h>
@@ -78,6 +79,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -401,4 +403,33 @@ VC_SLOT(quick_exit)
 VC_VISIBLE __attribute__((noreturn)) void quick_exit(int status) {
 	VC_CALL(quick_exit)(status);
 	abort();  /* not reached; the real one does not return */
+}
+
+/* --- strerror_r: one name, two return types ------------------------------ */
+/*
+ * Not a version trap, so tools/version_traps.py cannot find it: glibc has one
+ * strerror_r, returning char *, and spells the POSIX one __xpg_strerror_r.
+ * musl's strerror_r returns int, so a musl-built caller reads the pointer as an
+ * error number. GLib's g_strerror() then returns NULL, and libgio dereferences
+ * the GError it could not build.
+ *
+ * A reference naming a GLIBC_ version never arrives here: cld-versions.map
+ * gives this definition a version of its own. Everything else does, and the
+ * name alone cannot say which variant is meant, because a glibc-built object
+ * may carry no version tags either. So the CALLER decides, and one that cannot
+ * be shown to be musl-built gets what glibc documents.
+ *
+ * Deciding at the call rather than while rewriting the object is what covers
+ * a bare soname, which ld.so can load without this project ever parsing it.
+ */
+extern int __xpg_strerror_r(int, char *, size_t);
+extern char *__strerror_r(int, char *, size_t);
+
+VC_VISIBLE char *strerror_r(int errnum, char *buf, size_t n) {
+	if (!cld_is_musl_built(__builtin_return_address(0)))
+		return __strerror_r(errnum, buf, n);
+
+	/* musl has a message for every number and fails only on a short buffer. */
+	int r = __xpg_strerror_r(errnum, buf, n);
+	return (char *)(intptr_t)(r == EINVAL ? 0 : r);
 }

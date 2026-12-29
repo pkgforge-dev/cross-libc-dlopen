@@ -1,0 +1,6 @@
+/* A version of this project's own keeps strerror_r away from every reference
+ * that names a GLIBC_ one. src/version-compat.c says why that matters. Every
+ * other export keeps the base version. */
+CLD_COMPAT {
+	global: strerror_r;
+};

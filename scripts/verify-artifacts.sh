@@ -309,7 +309,7 @@ man=$DIR/build-manifest.json
 	printf '  "sources": {\n'
 	first=1
 	for s in cross-libc-dlopen.c gl-fwd.c runtime-select.c forward-shim.c version-compat.c \
-	         cld-env.h cld-symver.h ld-conf.h gl-fwd-gl.h gl-fwd-egl.h gl-fwd-gles2.h; do
+	         cld-env.h cld-symver.h cld-versions.map ld-conf.h gl-fwd-gl.h gl-fwd-egl.h gl-fwd-gles2.h; do
 		[ -f "$SRC/$s" ] || continue
 		[ $first = 1 ] || printf ',\n'; first=0
 		printf '    "%s": "%s"' "$s" "$(sha "$SRC/$s")"
