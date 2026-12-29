@@ -402,3 +402,38 @@ VC_VISIBLE __attribute__((noreturn)) void quick_exit(int status) {
 	VC_CALL(quick_exit)(status);
 	abort();  /* not reached; the real one does not return */
 }
+
+/* --- strerror_r: one name, two return types ------------------------------ */
+/*
+ * Not a version trap, so tools/version_traps.py cannot find it: glibc has one
+ * strerror_r, returning char *, and spells the POSIX one __xpg_strerror_r.
+ * musl's strerror_r IS the POSIX one, so a musl-built caller reads the pointer
+ * as an error number. GLib's g_strerror() then returns NULL, and libgio
+ * dereferences the GError it could not build.
+ *
+ * The forwarders above answer every reference in the process, and this one must
+ * not: a bundled library's strerror_r@GLIBC_2.2.5 wants the pointer. A
+ * NON-default version separates the two, by the same lookup rule that sets the
+ * trap this file exists for:
+ *
+ *     unversioned relocation  binds to version index 2, hidden or not: here
+ *     strerror_r@GLIBC_x      names a version this object does not define: libc
+ *     dlsym(..., "strerror_r")  skips hidden versions: libc
+ *
+ * Index 2 is the first node in cld-versions.map, so a node added above
+ * CLD_POSIX there disarms this with no diagnostic. E118 is the case.
+ */
+extern int __xpg_strerror_r(int, char *, size_t);
+extern char *__strerror_r(int, char *, size_t);
+
+VC_VISIBLE int cld_posix_strerror_r(int errnum, char *buf, size_t n) {
+	return __xpg_strerror_r(errnum, buf, n);
+}
+__asm__(".symver cld_posix_strerror_r, strerror_r@CLD_POSIX");
+
+/* A glibc-built object whose tags were stripped is unversioned too, and still
+ * wants the pointer. cld_renames[] in cross-libc-dlopen.c points it here; the
+ * spelling is a suffix of the original so that the rename writes no string. */
+VC_VISIBLE char *trerror_r(int errnum, char *buf, size_t n) {
+	return __strerror_r(errnum, buf, n);
+}

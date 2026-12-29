@@ -38,7 +38,7 @@ Three files support it:
 | file | what it does |
 |---|---|
 | [`src/forward-shim.c`](../src/forward-shim.c) | **generated.** Supplies what the bundled libc lacks. Regenerate with `make shim`; never hand-edit |
-| [`src/version-compat.c`](../src/version-compat.c) | fixes a trap where an *unversioned* reference binds glibc's **obsolete** definition of a symbol rather than its default one |
+| [`src/version-compat.c`](../src/version-compat.c) | fixes a trap where an *unversioned* reference binds glibc's **obsolete** definition of a symbol rather than its default one, and gives musl-built callers the `strerror_r` they were compiled against |
 | [`src/runtime-select.c`](../src/runtime-select.c) | can switch the whole libc runtime at `execve` time when the host's is newer |
 
 ---

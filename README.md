@@ -211,7 +211,7 @@ why things are the way they are, in the original wording.
 | `CROSS_LIBC_DLOPEN_DEBUG=1` | trace to stderr |
 | `CROSS_LIBC_DLOPEN_RUNTIME` | `host`, `bundled` or `auto`. Forces or auto-selects the libc runtime |
 | `CROSS_LIBC_DLOPEN_DRYRUN=1` | report what would be rewritten and what would not resolve, and load nothing |
-| `CROSS_LIBC_DLOPEN_NORENAME=1` | disable symbol renaming, to bisect a misbehaving driver |
+| `CROSS_LIBC_DLOPEN_NORENAME=1` | disable symbol renaming, to bisect a misbehaving driver. A stripped glibc-built object then reaches the `strerror_r` meant for musl |
 | `CROSS_LIBC_DLOPEN_NOSTRIP=1` | keep version tags but still load from the private copy, which separates "the rewrite broke it" from "the path broke it" |
 | `CROSS_LIBC_DLOPEN_GL_TARGET` | `host` or `bundled`. Which library the GL shims forward to. Unset is the default and is the right answer |
 | `CROSS_LIBC_DLOPEN_GL_HOST_DIR` | colon-separated directories to search first for the SONAME being impersonated |

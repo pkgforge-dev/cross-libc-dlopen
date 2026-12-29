@@ -117,7 +117,9 @@ done
 # The audited interpositions, exempt by name:
 #   dlopen                      the point of the project
 #   version-compat.c's forwarders deliberate, and each one forwards to the
-#                               default definition it displaced
+#                               default definition it displaced. strerror_r
+#                               carries a version of our own, so it displaces
+#                               nothing for a versioned reference
 defined_names() {
 	# "$@" and not "$1": the target is a LIST (libc plus its loader), and a
 	# function that read only the first member once measured a whole gate
@@ -138,7 +140,8 @@ defined_names() {
 # The forwarder set, read out of the source that defines it so the two
 # cannot drift apart silently.
 forwarder_names() {
-	sed -n 's/^VC_VISIBLE .*[ *]\([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p' \
+	sed -n -e 's/^VC_VISIBLE .*[ *]\([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p' \
+		-e 's/^__asm__("\.symver [a-z_]*, \([a-z_]*\)@CLD_POSIX.*/\1/p' \
 		"$SRC/version-compat.c" 2>/dev/null | sort -u
 }
 
@@ -309,7 +312,7 @@ man=$DIR/build-manifest.json
 	printf '  "sources": {\n'
 	first=1
 	for s in cross-libc-dlopen.c gl-fwd.c runtime-select.c forward-shim.c version-compat.c \
-	         cld-env.h cld-symver.h ld-conf.h gl-fwd-gl.h gl-fwd-egl.h gl-fwd-gles2.h; do
+	         cld-env.h cld-symver.h cld-versions.map ld-conf.h gl-fwd-gl.h gl-fwd-egl.h gl-fwd-gles2.h; do
 		[ -f "$SRC/$s" ] || continue
 		[ $first = 1 ] || printf ',\n'; first=0
 		printf '    "%s": "%s"' "$s" "$(sha "$SRC/$s")"

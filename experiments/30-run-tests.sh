@@ -540,6 +540,7 @@ else
     #      unversioned definitions sitting in the global lookup scope.
     gcc -shared -fPIC -O2 -Wall -Wextra -Wno-format-truncation -I/repo/src \
         /repo/src/cross-libc-dlopen.c /repo/src/forward-shim.c /repo/src/version-compat.c \
+        -Wl,--version-script=/repo/src/cld-versions.map \
         -o cross-libc-dlopen.so -ldl 2>"$BERR" || bfail cross-libc-dlopen.so
     # ⛔ E23 is skipped WITH E22, not left running. E22's comment above says
     # why: with no trap in this libc the stripped object already returns 0, so
@@ -874,7 +875,8 @@ CEOF
             sort -u
     }
     { printf '%s\n' dlopen cross_libc_dlopen_init_now
-      sed -n 's/^VC_VISIBLE .*[ *]\([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p' \
+      sed -n -e 's/^VC_VISIBLE .*[ *]\([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p' \
+          -e 's/^__asm__("\.symver [a-z_]*, \([a-z_]*\)@CLD_POSIX.*/\1/p' \
           /repo/src/version-compat.c
     } | sort -u > /work/e102-exempt
     { defined_names /work/cross-libc-dlopen.so
@@ -1140,6 +1142,40 @@ CEOF
     run E26 OK "every trap in this libc is forwarded" \
         python3 /repo/tools/version_traps.py /lib/$TRIPLET/libc.so.6 \
                 --check /repo/src/version-compat.c --quiet
+
+    # ---- strerror_r: the same name with a different return type -----------
+    #
+    # Each probe returns 0 when the reference reached the variant its caller was
+    # compiled against and 1 when it reached the other. tests/errprobe.c.
+    #
+    # E118:  a musl-built object, loaded through the preload.
+    # E118a: the trap with nothing of this project loaded, and E118b the same
+    #        file with only the preload's definitions in scope.
+    # E118c, E118d: the callers a process-wide definition would break, a
+    #        versioned reference and dlsym. They hold on a tree without the
+    #        feature as well: they are here to refuse the obvious wrong fix.
+    # E118e: a glibc-built object the preload had to strip, so its reference is
+    #        as unversioned as musl's. E118f turns the rename off and must
+    #        reach the wrong variant, or E118e is not measuring the rename.
+    gcc -shared -fPIC -O2 -DERRPROBE_POSIX /repo/tests/errprobe.c \
+        -o errposix.so 2>"$BERR" || bfail errposix
+    python3 strip_ver.py errposix.so errposix_s.so
+    gcc -shared -fPIC -O2 /repo/tests/errprobe.c -o errgnu.so -ldl 2>"$BERR" || bfail errgnu
+    run E118 OK "probe_strerror()=0" \
+        env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/liberrmusl.so probe_strerror
+    run E118a OK "probe_strerror()=1" ./loader /work/errposix_s.so probe_strerror
+    run E118b OK "probe_strerror()=0" \
+        env CROSS_LIBC_DLOPEN=0 LD_PRELOAD=/work/cross-libc-dlopen.so \
+            ./loader /work/errposix_s.so probe_strerror
+    run E118c OK "probe_strerror()=0" \
+        env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/errgnu.so probe_strerror
+    run E118d OK "probe_strerror_dlsym()=0" \
+        env LD_PRELOAD=/work/cross-libc-dlopen.so ./loader /work/errgnu.so probe_strerror_dlsym
+    run E118e OK "probe_strerror()=0" \
+        env LD_PRELOAD="$PRELOAD" ./loader /work/liberrnew.so probe_strerror
+    run E118f OK "probe_strerror()=1" \
+        env CROSS_LIBC_DLOPEN_NORENAME=1 LD_PRELOAD="$PRELOAD" \
+            ./loader /work/liberrnew.so probe_strerror
 
     # ---- I. the failure report says the right thing ----------------------
     #

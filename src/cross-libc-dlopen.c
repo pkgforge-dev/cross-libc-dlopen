@@ -842,13 +842,17 @@ static void cld_strip_versions(struct cld_elf *e) {
 struct cld_rename {
 	const char *from;
 	const char *to;
+	int musl_guest;      // which kind of object the rename applies to
 	const char *why;
 };
 
 static const struct cld_rename cld_renames[] = {
-	{ "___environ", "__environ",
+	{ "___environ", "__environ", 1,
 	  "musl spells the environ pointer with three underscores; glibc uses two" },
-	{ NULL, NULL, NULL }
+	{ "strerror_r", "trerror_r", 0,
+	  "unversioned, the name reaches the POSIX strerror_r that version-compat.c "
+	  "defines for musl; a glibc object wants the one returning char *" },
+	{ NULL, NULL, 0, NULL }
 };
 
 // Does `off` name a string that some OTHER part of the file still points at
@@ -1007,7 +1011,7 @@ static int cld_rename_undef_symbol(struct cld_elf *e, const struct cld_rename *r
 	return done;
 }
 
-static int cld_apply_renames(struct cld_elf *e, int dry_run) {
+static int cld_apply_renames(struct cld_elf *e, int musl_guest, int dry_run) {
 	// Escape hatch: renaming is the one rewrite that changes SEMANTICS rather
 	// than just relaxing a check, so it needs to be switchable when bisecting
 	// a misbehaving driver. CROSS_LIBC_DLOPEN_NORENAME=1 turns it off.
@@ -1019,8 +1023,10 @@ static int cld_apply_renames(struct cld_elf *e, int dry_run) {
 	}
 
 	int n = 0;
-	for (size_t i = 0; cld_renames[i].from; i++)
-		n += cld_rename_undef_symbol(e, &cld_renames[i], dry_run);
+	for (size_t i = 0; cld_renames[i].from; i++) {
+		if (cld_renames[i].musl_guest == musl_guest)
+			n += cld_rename_undef_symbol(e, &cld_renames[i], dry_run);
+	}
 	return n;
 }
 
@@ -2090,9 +2096,9 @@ static void *cld_load(dlopen_func_t dlopen_orig, const char *canon, int flags, i
 		// guest owns binds to our libc by name instead
 		for (size_t i = 0; i < drop_count; i++)
 			e.dyn[drop_idx[i]].d_tag = CLD_NEUTRAL_TAG;
-		// rename the handful of musl spellings that differ only cosmetically
-		// from ours, so a WEAK import does not silently resolve to 0
-		cld_apply_renames(&e, dry_run);
+		// rename the handful of references whose plain name would silently
+		// reach nothing, or the wrong definition
+		cld_apply_renames(&e, musl_guest, dry_run);
 
 		if (dry_run) {
 			// Report what WOULD happen and load nothing. Makes the whole

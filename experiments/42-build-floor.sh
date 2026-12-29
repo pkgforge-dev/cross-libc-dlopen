@@ -25,7 +25,7 @@ for _tool in gcc make python3 readelf; do
     }
 done
 mkdir -p /build/src && cd /build/src
-cp /repo/src/*.c /repo/src/*.h /repo/src/Makefile .
+cp /repo/src/*.c /repo/src/*.h /repo/src/*.map /repo/src/Makefile .
 mkdir -p /build/inventories /build/tools
 cp /repo/inventories/* /build/inventories/ 2>/dev/null || true
 cp /repo/tools/* /build/tools/ 2>/dev/null || true

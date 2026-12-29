@@ -89,11 +89,12 @@ portable:
 
 # The preload carries the shim: it is already in the global lookup scope, so
 # its exports satisfy undefined symbols in anything dlopen'd later (E2, E5).
-cross-libc-dlopen.so: cross-libc-dlopen.c forward-shim.c version-compat.c cld-env.h ld-conf.h
+cross-libc-dlopen.so: cross-libc-dlopen.c forward-shim.c version-compat.c cld-env.h ld-conf.h cld-versions.map
 	@# $(filter %.c,$^), not $^: cld-env.h is a prerequisite so a change to it
 	@# rebuilds this, but handing a .h to gcc makes it precompile the header
 	@# and drop a .gch beside the source instead of compiling anything.
-	$(CC) $(SOFLAGS) $(CFLAGS) $(EXTRA_CFLAGS) $(filter %.c,$^) -o $@ -ldl
+	$(CC) $(SOFLAGS) $(CFLAGS) $(EXTRA_CFLAGS) $(filter %.c,$^) \
+		-Wl,--version-script=cld-versions.map -o $@ -ldl
 	@# 5.1's build check: exactly one exported definition, no accidental dupes.
 	@# atexit comes from the musl bridge, pthread_cond_init and realpath from
 	@# the version-trap forwarders. A collision between the two files, or a
