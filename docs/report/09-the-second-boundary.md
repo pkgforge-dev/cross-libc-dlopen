@@ -362,9 +362,8 @@ Totals with this section in: **40/40 on the musl host** with five named skips,
 and ubuntu:16.04 with nineteen named skips, **7/7** on the gtk4 stage, and
 **53/53** in the container suite on x86-64, and **50/50** on aarch64 with the
 three skips named in section 8, at the measurement this section records; the
-totals for the tree as it ships are **103/103** on x86-64; aarch64 was not rerun
-after E117 through E118f were added and its last measured total is **88/88**,
-in section 8.
+totals for the tree as it ships are **103/103** on x86-64 and **99/99** on
+aarch64, in section 8.
 
 ### 9.8 What the shim does not do, stated as a number
 
@@ -1652,7 +1651,7 @@ table points its `strerror_r` at `trerror_r`, which forwards to glibc's own.
 E118 through E118f measure each caller. Against the unmodified source the suite
 reports 100 matched and 3 mismatched: E118, E118b, and E118f, which is the
 control for a rename that source does not have. With the change it reports 103
-matched and 0 mismatched on x86-64, in section 8.
+matched and 0 mismatched on x86-64, and 99 and 0 on aarch64, in section 8.
 
 ---
 

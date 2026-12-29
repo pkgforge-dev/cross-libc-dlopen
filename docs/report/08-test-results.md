@@ -25,11 +25,10 @@ wrong.
 
 ### Tier 1, the evidence table
 
-`sh scripts/run-evidence.sh` reports **103/103 predictions held on x86-64**.
-The aarch64 row was not rerun after E117 through E118f were added; its last
-measured total is **88/88**, from the tree before those cases. The x86-64
-total was measured at the change that added E104, E105 and E106, the cases for
-the NixOS host directories, E107, E108 and E109, the cases for Fedora's RPM
+`sh scripts/run-evidence.sh` reports **103/103 predictions held on x86-64**
+and **99/99 on aarch64**, the second on CI's native runner. Both totals were
+measured at the change that added E118 through E118f. The cases counted there
+include E104, E105 and E106, the cases for the NixOS host directories, E107, E108 and E109, the cases for Fedora's RPM
 Fusion VA directories, E111 through E114b, the set that keeps
 `libcrypt.so.1` on the bundle-only list and off the host one, E115, E115a and
 E115b, the set that keeps the forwarders from allocating on their first call,
