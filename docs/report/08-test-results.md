@@ -25,9 +25,8 @@ wrong.
 
 ### Tier 1, the evidence table
 
-`sh scripts/run-evidence.sh` reports **107/107 predictions held on x86-64**.
-The aarch64 total is **99/99**, on CI's native runner, before E118 was split
-into its present cases. The cases counted there
+`sh scripts/run-evidence.sh` reports **107/107 predictions held on x86-64**
+and **103/103 on aarch64**, the second on CI's native runner. The cases counted
 include E104, E105 and E106, the cases for the NixOS host directories, E107, E108 and E109, the cases for Fedora's RPM
 Fusion VA directories, E111 through E114b, the set that keeps
 `libcrypt.so.1` on the bundle-only list and off the host one, E115, E115a and

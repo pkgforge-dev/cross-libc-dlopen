@@ -362,8 +362,8 @@ Totals with this section in: **40/40 on the musl host** with five named skips,
 and ubuntu:16.04 with nineteen named skips, **7/7** on the gtk4 stage, and
 **53/53** in the container suite on x86-64, and **50/50** on aarch64 with the
 three skips named in section 8, at the measurement this section records; the
-totals for the tree as it ships are **107/107** on x86-64, and **99/99** on
-aarch64 before E118 was split into its present cases, in section 8.
+totals for the tree as it ships are **107/107** on x86-64 and **103/103** on
+aarch64, in section 8.
 
 ### 9.8 What the shim does not do, stated as a number
 
@@ -1657,7 +1657,8 @@ text is still glibc's: `Unknown error 4095` where musl says
 E118 through E118j measure each caller.
 Against the unmodified source the suite reports 102 matched and 5 mismatched,
 and the five are the musl callers: E118, and E118b through E118e. With the
-change it reports 107 matched and 0 mismatched on x86-64, in section 8.
+change it reports 107 matched and 0 mismatched on x86-64, and 103 and 0 on
+aarch64, in section 8.
 
 ---
 
